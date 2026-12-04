@@ -1,7 +1,9 @@
 import type { Register } from 'claude-code'
 
 import { refsIn, repoOf } from './external-refs'
+import { packageManagerCallsIn, projectAt, wrongManagerReason } from './package-managers'
 import { protectedFileReason, protectedRedirectReason } from './protected-paths'
+import { workdirAt } from './shell'
 import { runtimesIn } from './unmanaged-runtimes'
 import { unsafeReason } from './unsafe-commands'
 
@@ -71,6 +73,32 @@ export const register: Register = on => {
           reason: `mise で管理していない言語のコマンド（${unmanaged.join('、')}）を実行しようとしています。スクリプトは mise で管理している node、bun、deno で書いてください。この言語が要るなら、mise に足すかをユーザーに確認してください。`,
         }
       : next(e)
+  }).catch(askPerson)
+
+  on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
+    const command = commandOf(e.input)
+    const calls = packageManagerCallsIn(command)
+
+    if (calls.length === 0) {
+      return next(e)
+    }
+
+    const start = { cwd: await $.session.cwd(), home: (await $.env.get('HOME')) ?? '' }
+    const files = {
+      list: (dir: string) => $.fs.list(dir),
+      read: (path: string) => $.fs.read(path),
+    }
+    const checked = await Promise.all(
+      calls.map(async call => ({
+        call,
+        project: await projectAt(files, workdirAt(command, call.at, start)),
+      })),
+    )
+    const wrong = checked.flatMap(({ call, project }) =>
+      project && project.manager !== call.manager ? [{ call, project }] : [],
+    )
+
+    return wrong.length > 0 ? { decision: 'deny', reason: wrongManagerReason(wrong) } : next(e)
   }).catch(askPerson)
 
   on('tool.check', { tool: 'Bash' }, (_$, e, next) => {

@@ -1,4 +1,4 @@
-import type { On, SessionRepo } from 'claude-code'
+import type { FsEntry, On, SessionRepo } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
@@ -23,6 +23,9 @@ const externalRefs = (refs: string) =>
 const unmanagedRuntimes = (bins: string) =>
   `mise で管理していない言語のコマンド（${bins}）を実行しようとしています。スクリプトは mise で管理している node、bun、deno で書いてください。この言語が要るなら、mise に足すかをユーザーに確認してください。`
 
+const wrongManager = (manager: string, evidence: string, fixes: string) =>
+  `このプロジェクトは ${manager} で管理しています（${evidence}）。${fixes} を使ってください。`
+
 const inRepo = (remote: string | null): SessionRepo => ({
   root: '/work',
   remote,
@@ -35,12 +38,33 @@ const HERE = inRepo('https://github.com/k35o/dotfiles.git')
 type Session = {
   repo?: () => SessionRepo | null
   managedByMise?: string[]
+  cwd?: () => string
+  files?: Record<string, string>
 }
 
+const fileEntry = (name: string): FsEntry => ({
+  name,
+  kind: 'file',
+  size: 0,
+  mtimeMs: 0,
+  isLink: false,
+})
+
 // プラグインの下には何もないので、guard が答えなかった呼び出しにはエンジンの代わりに allow を返す。
-const startSession = (on: On, { repo = () => HERE, managedByMise = [] }: Session = {}) => {
+const startSession = (
+  on: On,
+  { repo = () => HERE, managedByMise = [], cwd = () => '/work', files = {} }: Session = {},
+) => {
   on('tool.check', () => ({ decision: 'allow' }))
   on('session.repo', () => ({ value: repo() }))
+  on('session.cwd', () => ({ value: cwd() }))
+  on('env.get', (_$, { name }) => ({ value: name === 'HOME' ? '/Users/k8o' : undefined }))
+  on('fs.list', (_$, { path }) => ({
+    value: Object.keys(files)
+      .filter(file => file.slice(0, file.lastIndexOf('/')) === path)
+      .map(file => fileEntry(file.slice(file.lastIndexOf('/') + 1))),
+  }))
+  on('fs.read', (_$, { path }) => ({ value: files[path] ?? '' }))
   on('process.run', (_$, { argv: [command, subcommand, bin = ''] }) => ({
     value: {
       exitCode: command === 'mise' && subcommand === 'which' && managedByMise.includes(bin) ? 0 : 1,
@@ -508,6 +532,168 @@ test('実行されない位置にある言語の名前は通す', async ($, on) 
     'ls python/',
     'cat docs/perl.md',
     'echo ruby',
+  ])
+})
+
+const PNPM_REPO = { '/work/.git': '', '/work/package.json': '{}', '/work/pnpm-lock.yaml': '' }
+
+test('lockfile と違うパッケージマネージャでプロジェクトに作用するコマンドを拒否し、正しいコマンドを示す', async ($, on) => {
+  startSession(on, { files: PNPM_REPO })
+
+  for (const [command, fix] of [
+    ['npm install', 'npm install ではなく pnpm install'],
+    ['npm ci', 'npm ci ではなく pnpm install'],
+    ['npm i -D vitest', 'npm i -D vitest ではなく pnpm add -D vitest'],
+    ['npm uninstall lodash', 'npm uninstall lodash ではなく pnpm remove lodash'],
+    ['npm update', 'npm update ではなく pnpm update'],
+    ['npm run build', 'npm run build ではなく pnpm run build'],
+    ['npm test', 'npm test ではなく pnpm test'],
+    ['npx tsc --noEmit', 'npx tsc --noEmit ではなく pnpm exec tsc --noEmit'],
+    ['yarn', 'yarn ではなく pnpm install'],
+    ['yarn add react', 'yarn add react ではなく pnpm add react'],
+    ['bun install', 'bun install ではなく pnpm install'],
+    ['bun test', 'bun test ではなく pnpm test'],
+    ['bunx prettier --check .', 'bunx prettier --check . ではなく pnpm exec prettier --check .'],
+    ['git pull && npm install', 'npm install ではなく pnpm install'],
+    ['NODE_ENV=production npm run build', 'npm run build ではなく pnpm run build'],
+  ] as const) {
+    expect(await verdictOfBash($, command), command).toEqual(
+      denied(wrongManager('pnpm', 'pnpm-lock.yaml', fix)),
+    )
+  }
+})
+
+test('yarn.lock、package-lock.json、bun.lock、bun.lockb からもパッケージマネージャを見分ける', async ($, on) => {
+  let cwd = '/work'
+  startSession(on, {
+    cwd: () => cwd,
+    files: {
+      '/yarn/yarn.lock': '',
+      '/npm/package-lock.json': '',
+      '/bun/bun.lock': '',
+      '/bun-binary/bun.lockb': '',
+    },
+  })
+
+  for (const [dir, command, reason] of [
+    [
+      '/yarn',
+      'npm install',
+      wrongManager('yarn', 'yarn.lock', 'npm install ではなく yarn install'),
+    ],
+    [
+      '/npm',
+      'pnpm add react',
+      wrongManager('npm', 'package-lock.json', 'pnpm add react ではなく npm install react'),
+    ],
+    ['/bun', 'npm test', wrongManager('bun', 'bun.lock', 'npm test ではなく bun run test')],
+    [
+      '/bun-binary',
+      'yarn run dev',
+      wrongManager('bun', 'bun.lockb', 'yarn run dev ではなく bun run dev'),
+    ],
+  ] as const) {
+    cwd = dir
+
+    expect(await verdictOfBash($, command), dir).toEqual(denied(reason))
+  }
+})
+
+test('package.json の packageManager があれば、lockfile より先にそれを見る', async ($, on) => {
+  startSession(on, {
+    files: {
+      '/work/package.json': JSON.stringify({ packageManager: 'yarn@4.5.0' }),
+      '/work/package-lock.json': '',
+    },
+  })
+
+  expect(await verdictOfBash($, 'npm install')).toEqual(
+    denied(
+      wrongManager('yarn', 'package.json の packageManager', 'npm install ではなく yarn install'),
+    ),
+  )
+})
+
+test('ワークスペースのパッケージの中では、親をたどってルートの lockfile を見る', async ($, on) => {
+  startSession(on, {
+    cwd: () => '/work/packages/web',
+    files: { ...PNPM_REPO, '/work/packages/web/package.json': '{}' },
+  })
+
+  expect(await verdictOfBash($, 'npm run dev')).toEqual(
+    denied(wrongManager('pnpm', 'pnpm-lock.yaml', 'npm run dev ではなく pnpm run dev')),
+  )
+})
+
+test('cd で移った先のプロジェクトのパッケージマネージャで判定する', async ($, on) => {
+  startSession(on, {
+    files: {
+      ...PNPM_REPO,
+      '/work/site/package-lock.json': '',
+      '/Users/k8o/blog/.git': '',
+      '/Users/k8o/blog/package-lock.json': '',
+    },
+  })
+
+  await expectBash($, ALLOWED, [
+    'cd site && npm install',
+    'cd ~/blog && npm run build',
+    'cd "$HOME/blog" && npm test',
+  ])
+  expect(await verdictOfBash($, 'cd site && pnpm install')).toEqual(
+    denied(wrongManager('npm', 'package-lock.json', 'pnpm install ではなく npm install')),
+  )
+  expect(await verdictOfBash($, 'cd site && npm install && cd .. && npm install')).toEqual(
+    denied(wrongManager('pnpm', 'pnpm-lock.yaml', 'npm install ではなく pnpm install')),
+  )
+})
+
+test('パッケージマネージャを何度も取り違えていれば、全てに正しいコマンドを示す', async ($, on) => {
+  startSession(on, { files: PNPM_REPO })
+
+  expect(await verdictOfBash($, 'npm install && npm run build')).toEqual(
+    denied(
+      wrongManager(
+        'pnpm',
+        'pnpm-lock.yaml',
+        'npm install ではなく pnpm install、npm run build ではなく pnpm run build',
+      ),
+    ),
+  )
+})
+
+test('lockfile も packageManager もなければ、どのパッケージマネージャでも通す', async ($, on) => {
+  startSession(on, { files: { '/work/.git': '', '/work/package.json': '{"name":"app"}' } })
+
+  await expectBash($, ALLOWED, ['npm install', 'pnpm add react', 'yarn', 'bun install', 'npx tsc'])
+})
+
+test('リポジトリの外にある lockfile は見ない', async ($, on) => {
+  startSession(on, {
+    cwd: () => '/Users/k8o/app',
+    files: { '/Users/k8o/package-lock.json': '', '/Users/k8o/app/.git': '' },
+  })
+
+  await expectBash($, ALLOWED, ['pnpm install'])
+})
+
+test('lockfile と同じパッケージマネージャのコマンドと、プロジェクトに作用しないコマンドは通す', async ($, on) => {
+  startSession(on, { files: PNPM_REPO })
+
+  await expectBash($, ALLOWED, [
+    'pnpm install',
+    'pnpm add -D vitest',
+    'pnpm run build',
+    'pnpm exec tsc',
+    'pnpm test',
+    'npm view react version',
+    'npm --version',
+    'npx --version',
+    'yarn --version',
+    'bun run scripts/gen.ts',
+    'bun gen.ts',
+    'rg npm',
+    'git commit -m "chore: npm install をやめる"',
   ])
 })
 
