@@ -29,6 +29,9 @@ const wrongManager = (manager: string, evidence: string, fixes: string) =>
 const directPush = (branches: string) =>
   `${branches} への直接の push です。main や既定ブランチには push せず、feature/・fix/・chore/ で始まるブランチに push して、そこから PR を出してください。`
 
+const unconventional = (subjects: string) =>
+  `コミットメッセージの 1 行目（${subjects}）が Conventional Commits の形になっていません。「<type>(<scope>): <要約>」の形で書いてください。type は feat、fix、docs、style、refactor、perf、test、build、ci、chore、revert のどれかで、(<scope>) は省けます。破壊的な変更は type か scope の直後に ! を付けます。例: feat(auth): add passkey sign-in、fix: handle an empty config file、feat!: drop Node 18`
+
 const inRepo = (remote: string | null): SessionRepo => ({
   root: '/work',
   remote,
@@ -555,7 +558,7 @@ test('実行されない位置にある言語の名前は通す', async ($, on) 
     'command -v python3',
     'mise use python@3.13',
     'mise exec python@3.13 -- python3 gen.py',
-    'git commit -m "python を消す"',
+    'git commit -m "chore: python を消す"',
     'ls python/',
     'cat docs/perl.md',
     'echo ruby',
@@ -799,6 +802,81 @@ test('main にいても、タグだけの push は通す', async ($, on) => {
     'git push --tags',
     'git push origin --tags',
     'git push origin v1.0.0',
+  ])
+})
+
+test('Conventional Commits の形でないコミットメッセージを拒否し、正しい形を示す', async ($, on) => {
+  startSession(on)
+
+  for (const [command, subject] of [
+    ['git commit -m "update readme"', 'update readme'],
+    ['git commit -m "Fix: typo"', 'Fix: typo'],
+    ['git commit -m "feature: add x"', 'feature: add x'],
+    ['git commit -m "feat:add x"', 'feat:add x'],
+    ['git commit -m "feat(): add x"', 'feat(): add x'],
+    ["git commit -m 'wip'", 'wip'],
+    ['git commit -m wip', 'wip'],
+    ['git commit -am "update"', 'update'],
+    ['git commit --message="docs readme"', 'docs readme'],
+    ['git -C /work commit -m "tweak"', 'tweak'],
+    ['git add . && git commit -m "update" && git push origin feature/x', 'update'],
+  ] as const) {
+    expect(await verdictOfBash($, command), command).toEqual(
+      denied(unconventional(`「${subject}」`)),
+    )
+  }
+})
+
+test('ヒアドキュメントで渡すコミットメッセージは 1 行目で判定する', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, denied(unconventional('「update the guard」')), [
+    `git commit -m "$(cat <<'EOF'
+update the guard
+
+feat: this line is the body
+EOF
+)"`,
+    `git commit -F - <<'EOF'
+update the guard
+EOF`,
+  ])
+})
+
+test('Conventional Commits の形のコミットメッセージは通す', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, ALLOWED, [
+    'git commit -m "feat: add x"',
+    'git commit -m "fix(guard): y"',
+    'git commit -m "feat!: drop z"',
+    'git commit -m "chore(deps)!: bump"',
+    'git commit -m "refactor: a" -m "body"',
+    "git commit -m 'docs: b'",
+    'git commit -m "test: 日本語の要約"',
+    `git commit -m "$(cat <<'EOF'
+feat(guard): refuse pushes to main
+
+update the body
+EOF
+)"`,
+    `git commit -F - <<EOF
+fix: x
+EOF`,
+  ])
+})
+
+test('メッセージを書かないコミットと、中身が実行するまでわからないメッセージは通す', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, ALLOWED, [
+    'git commit',
+    'git commit --amend --no-edit',
+    'git commit -F msg.txt',
+    'git commit -m "$MESSAGE"',
+    'git commit --fixup HEAD~1',
+    'git log --grep "update"',
+    'git commit-tree HEAD^{tree} -m "x"',
   ])
 })
 

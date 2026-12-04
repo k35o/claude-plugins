@@ -7,7 +7,7 @@ k8o 個人用の Claude Code プラグイン marketplace。
 | `mcp` | グローバルに使う MCP サーバを宣言的に管理する |
 | `hud` | プロンプト上の帯に、使用上限と日付・時刻・天気を出す |
 | `theme` | アプリの色と会話の裏の背景を、k8o.me のダークの見た目にする |
-| `guard` | 危険なシェルコマンド、mise で管理していない言語の実行、他のリポジトリへの被リンクになる参照、パッケージマネージャの取り違え、main への直接の pushを実行前に拒否し、設定ファイルへの書き込みを人に確認する |
+| `guard` | 危険なシェルコマンド、mise で管理していない言語の実行、他のリポジトリへの被リンクになる参照、パッケージマネージャの取り違え、main への直接の push、Conventional Commits でないコミットを実行前に拒否し、設定ファイルへの書き込みを人に確認する |
 | `practices` | コードを書く、レビューするときの k8o の判断基準を、スキルとして配る |
 
 ## 使い方
@@ -75,6 +75,7 @@ Bash のコマンドが次のどれかに当たると拒否する。
 - `git commit` や `gh pr create` などに渡す文面に、他のリポジトリの Issue や PR への参照（`owner/repo#123` や URL）を含める
 - lockfile や `package.json` の `packageManager` と違うパッケージマネージャで、install、add、remove、update、run、exec、test を実行する
 - main や既定ブランチに直接 `git push` する
+- `git commit` に渡すメッセージの 1 行目が Conventional Commits の形でない
 
 次の場所への書き込みは、拒否せずに人に確認する。auto モードでも分類器には任せず、許可を求める窓を出す。
 
@@ -90,6 +91,8 @@ Bash のコマンドが次のどれかに当たると拒否する。
 パッケージマネージャは、コマンドを実行する場所（セッションの作業ディレクトリと、コマンドの中の `cd`）から親をたどり、最初に見つけた `package.json` の `packageManager` か lockfile（`pnpm-lock.yaml`、`yarn.lock`、`package-lock.json`、`bun.lock`、`bun.lockb`）で決める。`.git` のある場所より上はたどらない。どちらもなければ、どのパッケージマネージャでも通す。拒否するときは、そのプロジェクトのパッケージマネージャで書いたコマンドを示す。`bun run gen.ts` のようにファイルを bun で動かすだけのコマンドと、`pnpm build` のようにサブコマンドを省いたスクリプトの実行は見ない。
 
 push は、送り先が main か既定ブランチ（`origin/HEAD` の指す先）なら拒否し、`feature/`・`fix/`・`chore/` のブランチから PR を出すよう案内する。ブランチを書かない `git push` と `HEAD` への push は今いるブランチで、`cd` や `git -C` で移った先はそのリポジトリで判定する。タグだけの push は通す。
+
+コミットメッセージは、`-m` と `--message`、ヒアドキュメントで渡す `-F -` の 1 行目を見る。type は feat、fix、docs、style、refactor、perf、test、build、ci、chore、revert のどれかにする。`-F <file>` やエディタで書くメッセージと、`"$MESSAGE"` のように実行するまで中身がわからないメッセージは見ない。
 
 `/` や `~` の再帰削除は、Claude Code 自身が危険な操作として見ているので、guard では見ない。
 

@@ -1,5 +1,6 @@
 import type { Register } from 'claude-code'
 
+import { unconventionalReason, unconventionalSubjectsIn } from './commit-messages'
 import { CURRENT_BRANCH, directPushReason, pushesIn } from './direct-pushes'
 import { refsIn, repoOf } from './external-refs'
 import { packageManagerCallsIn, projectAt, wrongManagerReason } from './package-managers'
@@ -131,6 +132,14 @@ export const register: Register = on => {
     const direct = [...new Set(pushed.flat())]
 
     return direct.length > 0 ? { decision: 'deny', reason: directPushReason(direct) } : next(e)
+  }).catch(askPerson)
+
+  on('tool.check', { tool: 'Bash' }, (_$, e, next) => {
+    const subjects = unconventionalSubjectsIn(commandOf(e.input))
+
+    return subjects.length > 0
+      ? { decision: 'deny', reason: unconventionalReason(subjects) }
+      : next(e)
   }).catch(askPerson)
 
   on('tool.check', { tool: 'Bash' }, (_$, e, next) => {
