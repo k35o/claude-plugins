@@ -1,3 +1,5 @@
+import { normalized } from './shell'
+
 const WRITE_SHELL_CONFIG =
   'シェル起動ファイル（~/.zshrc、~/.zshenv、~/.config/zsh/ など）や ~/.ssh への書き込みです。自動実行や認証情報の改ざんの経路になり得ます。'
 const WRITE_AGENT_CONFIG =
@@ -13,17 +15,6 @@ const SHELL_CONFIG_REDIRECT = new RegExp(String.raw`${REDIRECT}${HOME}?\/?${SHEL
 const AGENT_CONFIG_REDIRECT = new RegExp(String.raw`${REDIRECT}[^\s"'|;&<>]*${AGENT_CONFIG}`, 'u')
 const SHELL_CONFIG_FILE = new RegExp(String.raw`^${HOME}\/${SHELL_CONFIG}`, 'iu')
 const AGENT_CONFIG_FILE = new RegExp(AGENT_CONFIG, 'u')
-
-const normalized = (path: string) =>
-  (path.startsWith('/') ? '/' : '') +
-  path
-    .split('/')
-    .reduce<string[]>(
-      (kept, part) =>
-        part === '..' ? kept.slice(0, -1) : part === '' || part === '.' ? kept : [...kept, part],
-      [],
-    )
-    .join('/')
 
 const reasonFor = (text: string, shellConfig: RegExp, agentConfig: RegExp) =>
   shellConfig.test(text)

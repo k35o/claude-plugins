@@ -1,4 +1,4 @@
-import type { On, SessionRepo } from 'claude-code'
+import type { FsEntry, On, SessionRepo } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
@@ -23,6 +23,15 @@ const externalRefs = (refs: string) =>
 const unmanagedRuntimes = (bins: string) =>
   `mise で管理していない言語のコマンド（${bins}）を実行しようとしています。スクリプトは mise で管理している node、bun、deno で書いてください。この言語が要るなら、mise に足すかをユーザーに確認してください。`
 
+const wrongManager = (manager: string, evidence: string, fixes: string) =>
+  `このプロジェクトは ${manager} で管理しています（${evidence}）。${fixes} を使ってください。`
+
+const directPush = (branches: string) =>
+  `${branches} への直接の push です。main や既定ブランチには push せず、feature/・fix/・chore/ で始まるブランチに push して、そこから PR を出してください。`
+
+const unconventional = (subjects: string) =>
+  `コミットメッセージの 1 行目（${subjects}）が Conventional Commits の形になっていません。「<type>(<scope>): <要約>」の形で書いてください。type は feat、fix、docs、style、refactor、perf、test、build、ci、chore、revert のどれかで、(<scope>) は省けます。破壊的な変更は type か scope の直後に ! を付けます。例: feat(auth): add passkey sign-in、fix: handle an empty config file、feat!: drop Node 18`
+
 const inRepo = (remote: string | null): SessionRepo => ({
   root: '/work',
   remote,
@@ -35,21 +44,66 @@ const HERE = inRepo('https://github.com/k35o/dotfiles.git')
 type Session = {
   repo?: () => SessionRepo | null
   managedByMise?: string[]
+  cwd?: () => string
+  files?: Record<string, string>
+  branches?: Record<string, string>
+  defaultBranch?: string | null
 }
 
+const fileEntry = (name: string): FsEntry => ({
+  name,
+  kind: 'file',
+  size: 0,
+  mtimeMs: 0,
+  isLink: false,
+})
+
+const exited = (exitCode: number, stdout = '') => ({
+  exitCode,
+  stdout,
+  stderr: '',
+  isStdoutTruncated: false,
+  isStderrTruncated: false,
+})
+
 // プラグインの下には何もないので、guard が答えなかった呼び出しにはエンジンの代わりに allow を返す。
-const startSession = (on: On, { repo = () => HERE, managedByMise = [] }: Session = {}) => {
+const startSession = (
+  on: On,
+  {
+    repo = () => HERE,
+    managedByMise = [],
+    cwd = () => '/work',
+    files = {},
+    branches = {},
+    defaultBranch = 'main',
+  }: Session = {},
+) => {
   on('tool.check', () => ({ decision: 'allow' }))
   on('session.repo', () => ({ value: repo() }))
-  on('process.run', (_$, { argv: [command, subcommand, bin = ''] }) => ({
-    value: {
-      exitCode: command === 'mise' && subcommand === 'which' && managedByMise.includes(bin) ? 0 : 1,
-      stdout: '',
-      stderr: '',
-      isStdoutTruncated: false,
-      isStderrTruncated: false,
-    },
+  on('session.cwd', () => ({ value: cwd() }))
+  on('env.get', (_$, { name }) => ({ value: name === 'HOME' ? '/Users/k8o' : undefined }))
+  on('fs.list', (_$, { path }) => ({
+    value: Object.keys(files)
+      .filter(file => file.slice(0, file.lastIndexOf('/')) === path)
+      .map(file => fileEntry(file.slice(file.lastIndexOf('/') + 1))),
   }))
+  on('fs.read', (_$, { path }) => ({ value: files[path] ?? '' }))
+  on('process.run', (_$, { argv, init }) => {
+    const [command, subcommand, bin = ''] = argv
+
+    if (command === 'mise' && subcommand === 'which') {
+      return { value: exited(managedByMise.includes(bin) ? 0 : 1) }
+    }
+
+    switch (argv.join(' ')) {
+      case 'git branch --show-current':
+        return { value: exited(0, `${branches[init?.cwd ?? cwd()] ?? 'feature/x'}\n`) }
+      case 'git symbolic-ref --quiet --short refs/remotes/origin/HEAD':
+        return { value: defaultBranch ? exited(0, `origin/${defaultBranch}\n`) : exited(1) }
+      default:
+        return { value: exited(1) }
+    }
+  })
 }
 
 type Verdict = { decision: string; reason?: string }
@@ -504,10 +558,325 @@ test('実行されない位置にある言語の名前は通す', async ($, on) 
     'command -v python3',
     'mise use python@3.13',
     'mise exec python@3.13 -- python3 gen.py',
-    'git commit -m "python を消す"',
+    'git commit -m "chore: python を消す"',
     'ls python/',
     'cat docs/perl.md',
     'echo ruby',
+  ])
+})
+
+const PNPM_REPO = { '/work/.git': '', '/work/package.json': '{}', '/work/pnpm-lock.yaml': '' }
+
+test('lockfile と違うパッケージマネージャでプロジェクトに作用するコマンドを拒否し、正しいコマンドを示す', async ($, on) => {
+  startSession(on, { files: PNPM_REPO })
+
+  for (const [command, fix] of [
+    ['npm install', 'npm install ではなく pnpm install'],
+    ['npm ci', 'npm ci ではなく pnpm install'],
+    ['npm i -D vitest', 'npm i -D vitest ではなく pnpm add -D vitest'],
+    ['npm uninstall lodash', 'npm uninstall lodash ではなく pnpm remove lodash'],
+    ['npm update', 'npm update ではなく pnpm update'],
+    ['npm run build', 'npm run build ではなく pnpm run build'],
+    ['npm test', 'npm test ではなく pnpm test'],
+    ['npx tsc --noEmit', 'npx tsc --noEmit ではなく pnpm exec tsc --noEmit'],
+    ['yarn', 'yarn ではなく pnpm install'],
+    ['yarn add react', 'yarn add react ではなく pnpm add react'],
+    ['bun install', 'bun install ではなく pnpm install'],
+    ['bun test', 'bun test ではなく pnpm test'],
+    ['bunx prettier --check .', 'bunx prettier --check . ではなく pnpm exec prettier --check .'],
+    ['git pull && npm install', 'npm install ではなく pnpm install'],
+    ['NODE_ENV=production npm run build', 'npm run build ではなく pnpm run build'],
+  ] as const) {
+    expect(await verdictOfBash($, command), command).toEqual(
+      denied(wrongManager('pnpm', 'pnpm-lock.yaml', fix)),
+    )
+  }
+})
+
+test('yarn.lock、package-lock.json、bun.lock、bun.lockb からもパッケージマネージャを見分ける', async ($, on) => {
+  let cwd = '/work'
+  startSession(on, {
+    cwd: () => cwd,
+    files: {
+      '/yarn/yarn.lock': '',
+      '/npm/package-lock.json': '',
+      '/bun/bun.lock': '',
+      '/bun-binary/bun.lockb': '',
+    },
+  })
+
+  for (const [dir, command, reason] of [
+    [
+      '/yarn',
+      'npm install',
+      wrongManager('yarn', 'yarn.lock', 'npm install ではなく yarn install'),
+    ],
+    [
+      '/npm',
+      'pnpm add react',
+      wrongManager('npm', 'package-lock.json', 'pnpm add react ではなく npm install react'),
+    ],
+    ['/bun', 'npm test', wrongManager('bun', 'bun.lock', 'npm test ではなく bun run test')],
+    [
+      '/bun-binary',
+      'yarn run dev',
+      wrongManager('bun', 'bun.lockb', 'yarn run dev ではなく bun run dev'),
+    ],
+  ] as const) {
+    cwd = dir
+
+    expect(await verdictOfBash($, command), dir).toEqual(denied(reason))
+  }
+})
+
+test('package.json の packageManager があれば、lockfile より先にそれを見る', async ($, on) => {
+  startSession(on, {
+    files: {
+      '/work/package.json': JSON.stringify({ packageManager: 'yarn@4.5.0' }),
+      '/work/package-lock.json': '',
+    },
+  })
+
+  expect(await verdictOfBash($, 'npm install')).toEqual(
+    denied(
+      wrongManager('yarn', 'package.json の packageManager', 'npm install ではなく yarn install'),
+    ),
+  )
+})
+
+test('ワークスペースのパッケージの中では、親をたどってルートの lockfile を見る', async ($, on) => {
+  startSession(on, {
+    cwd: () => '/work/packages/web',
+    files: { ...PNPM_REPO, '/work/packages/web/package.json': '{}' },
+  })
+
+  expect(await verdictOfBash($, 'npm run dev')).toEqual(
+    denied(wrongManager('pnpm', 'pnpm-lock.yaml', 'npm run dev ではなく pnpm run dev')),
+  )
+})
+
+test('cd で移った先のプロジェクトのパッケージマネージャで判定する', async ($, on) => {
+  startSession(on, {
+    files: {
+      ...PNPM_REPO,
+      '/work/site/package-lock.json': '',
+      '/Users/k8o/blog/.git': '',
+      '/Users/k8o/blog/package-lock.json': '',
+    },
+  })
+
+  await expectBash($, ALLOWED, [
+    'cd site && npm install',
+    'cd ~/blog && npm run build',
+    'cd "$HOME/blog" && npm test',
+  ])
+  expect(await verdictOfBash($, 'cd site && pnpm install')).toEqual(
+    denied(wrongManager('npm', 'package-lock.json', 'pnpm install ではなく npm install')),
+  )
+  expect(await verdictOfBash($, 'cd site && npm install && cd .. && npm install')).toEqual(
+    denied(wrongManager('pnpm', 'pnpm-lock.yaml', 'npm install ではなく pnpm install')),
+  )
+})
+
+test('パッケージマネージャを何度も取り違えていれば、全てに正しいコマンドを示す', async ($, on) => {
+  startSession(on, { files: PNPM_REPO })
+
+  expect(await verdictOfBash($, 'npm install && npm run build')).toEqual(
+    denied(
+      wrongManager(
+        'pnpm',
+        'pnpm-lock.yaml',
+        'npm install ではなく pnpm install、npm run build ではなく pnpm run build',
+      ),
+    ),
+  )
+})
+
+test('lockfile も packageManager もなければ、どのパッケージマネージャでも通す', async ($, on) => {
+  startSession(on, { files: { '/work/.git': '', '/work/package.json': '{"name":"app"}' } })
+
+  await expectBash($, ALLOWED, ['npm install', 'pnpm add react', 'yarn', 'bun install', 'npx tsc'])
+})
+
+test('リポジトリの外にある lockfile は見ない', async ($, on) => {
+  startSession(on, {
+    cwd: () => '/Users/k8o/app',
+    files: { '/Users/k8o/package-lock.json': '', '/Users/k8o/app/.git': '' },
+  })
+
+  await expectBash($, ALLOWED, ['pnpm install'])
+})
+
+test('lockfile と同じパッケージマネージャのコマンドと、プロジェクトに作用しないコマンドは通す', async ($, on) => {
+  startSession(on, { files: PNPM_REPO })
+
+  await expectBash($, ALLOWED, [
+    'pnpm install',
+    'pnpm add -D vitest',
+    'pnpm run build',
+    'pnpm exec tsc',
+    'pnpm test',
+    'npm view react version',
+    'npm --version',
+    'npx --version',
+    'yarn --version',
+    'bun run scripts/gen.ts',
+    'bun gen.ts',
+    'rg npm',
+    'git commit -m "chore: npm install をやめる"',
+  ])
+})
+
+test('main への push を拒否し、ブランチから PR を出すよう案内する', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, denied(directPush('main')), [
+    'git push origin main',
+    'git push -u origin HEAD:main',
+    'git push origin feature/x:main',
+    'git push --force origin +main',
+    'git push origin refs/heads/main',
+    'git push origin :main',
+    'git -C /work push origin main',
+    'git add . && git commit -m "feat: x" && git push origin main',
+  ])
+})
+
+test('main にいるときは、ブランチを書かない push と HEAD への push を拒否する', async ($, on) => {
+  startSession(on, { branches: { '/work': 'main' } })
+
+  await expectBash($, denied(directPush('main')), [
+    'git push',
+    'git push origin',
+    'git push -u origin HEAD',
+    'git push origin @',
+    'git push --follow-tags',
+  ])
+})
+
+test('既定ブランチが main でなければ、既定ブランチへの push も拒否する', async ($, on) => {
+  startSession(on, { defaultBranch: 'develop', branches: { '/work': 'develop' } })
+
+  await expectBash($, denied(directPush('develop')), ['git push', 'git push origin develop'])
+  await expectBash($, denied(directPush('main')), ['git push origin main'])
+})
+
+test('既定ブランチがわからないときは、main への push だけを拒否する', async ($, on) => {
+  startSession(on, { defaultBranch: null, branches: { '/work': '' } })
+
+  await expectBash($, denied(directPush('main')), ['git push origin main'])
+  await expectBash($, ALLOWED, ['git push origin', 'git push origin develop'])
+})
+
+test('cd や git -C で移った先のリポジトリのブランチで判定する', async ($, on) => {
+  startSession(on, { branches: { '/Users/k8o/other': 'main' } })
+
+  await expectBash($, denied(directPush('main')), [
+    'cd ~/other && git push',
+    'git -C ~/other push',
+    'git -C /Users/k8o/other push -u origin HEAD',
+  ])
+  await expectBash($, ALLOWED, ['git push'])
+})
+
+test('main 以外のブランチへの push は通す', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, ALLOWED, [
+    'git push',
+    'git push -u origin HEAD',
+    'git push origin feature/x',
+    'git push origin feature/main-menu',
+    'git push origin main-backup',
+    'git push origin v1.0.0',
+    'git push origin --delete feature/old',
+    'git log --grep push',
+    'echo git push origin main',
+  ])
+})
+
+test('main にいても、タグだけの push は通す', async ($, on) => {
+  startSession(on, { branches: { '/work': 'main' } })
+
+  await expectBash($, ALLOWED, [
+    'git push --tags',
+    'git push origin --tags',
+    'git push origin v1.0.0',
+  ])
+})
+
+test('Conventional Commits の形でないコミットメッセージを拒否し、正しい形を示す', async ($, on) => {
+  startSession(on)
+
+  for (const [command, subject] of [
+    ['git commit -m "update readme"', 'update readme'],
+    ['git commit -m "Fix: typo"', 'Fix: typo'],
+    ['git commit -m "feature: add x"', 'feature: add x'],
+    ['git commit -m "feat:add x"', 'feat:add x'],
+    ['git commit -m "feat(): add x"', 'feat(): add x'],
+    ["git commit -m 'wip'", 'wip'],
+    ['git commit -m wip', 'wip'],
+    ['git commit -am "update"', 'update'],
+    ['git commit --message="docs readme"', 'docs readme'],
+    ['git -C /work commit -m "tweak"', 'tweak'],
+    ['git add . && git commit -m "update" && git push origin feature/x', 'update'],
+  ] as const) {
+    expect(await verdictOfBash($, command), command).toEqual(
+      denied(unconventional(`「${subject}」`)),
+    )
+  }
+})
+
+test('ヒアドキュメントで渡すコミットメッセージは 1 行目で判定する', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, denied(unconventional('「update the guard」')), [
+    `git commit -m "$(cat <<'EOF'
+update the guard
+
+feat: this line is the body
+EOF
+)"`,
+    `git commit -F - <<'EOF'
+update the guard
+EOF`,
+  ])
+})
+
+test('Conventional Commits の形のコミットメッセージは通す', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, ALLOWED, [
+    'git commit -m "feat: add x"',
+    'git commit -m "fix(guard): y"',
+    'git commit -m "feat!: drop z"',
+    'git commit -m "chore(deps)!: bump"',
+    'git commit -m "refactor: a" -m "body"',
+    "git commit -m 'docs: b'",
+    'git commit -m "test: 日本語の要約"',
+    `git commit -m "$(cat <<'EOF'
+feat(guard): refuse pushes to main
+
+update the body
+EOF
+)"`,
+    `git commit -F - <<EOF
+fix: x
+EOF`,
+  ])
+})
+
+test('メッセージを書かないコミットと、中身が実行するまでわからないメッセージは通す', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, ALLOWED, [
+    'git commit',
+    'git commit --amend --no-edit',
+    'git commit -F msg.txt',
+    'git commit -m "$MESSAGE"',
+    'git commit --fixup HEAD~1',
+    'git log --grep "update"',
+    'git commit-tree HEAD^{tree} -m "x"',
   ])
 })
 
@@ -520,5 +889,9 @@ test('調べている途中で guard が止まったら、通さずに人に確�
     throw new Error('リポジトリを読めない')
   })
 
-  await expectBash($, asked(GUARD_FAILED), ['python3 gen.py', 'git commit -m "fix: a/b#1"'])
+  await expectBash($, asked(GUARD_FAILED), [
+    'python3 gen.py',
+    'git commit -m "fix: a/b#1"',
+    'git push origin feature/x',
+  ])
 })
