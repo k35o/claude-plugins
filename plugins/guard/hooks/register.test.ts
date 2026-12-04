@@ -26,6 +26,9 @@ const unmanagedRuntimes = (bins: string) =>
 const wrongManager = (manager: string, evidence: string, fixes: string) =>
   `このプロジェクトは ${manager} で管理しています（${evidence}）。${fixes} を使ってください。`
 
+const directPush = (branches: string) =>
+  `${branches} への直接の push です。main や既定ブランチには push せず、feature/・fix/・chore/ で始まるブランチに push して、そこから PR を出してください。`
+
 const inRepo = (remote: string | null): SessionRepo => ({
   root: '/work',
   remote,
@@ -40,6 +43,8 @@ type Session = {
   managedByMise?: string[]
   cwd?: () => string
   files?: Record<string, string>
+  branches?: Record<string, string>
+  defaultBranch?: string | null
 }
 
 const fileEntry = (name: string): FsEntry => ({
@@ -50,10 +55,25 @@ const fileEntry = (name: string): FsEntry => ({
   isLink: false,
 })
 
+const exited = (exitCode: number, stdout = '') => ({
+  exitCode,
+  stdout,
+  stderr: '',
+  isStdoutTruncated: false,
+  isStderrTruncated: false,
+})
+
 // プラグインの下には何もないので、guard が答えなかった呼び出しにはエンジンの代わりに allow を返す。
 const startSession = (
   on: On,
-  { repo = () => HERE, managedByMise = [], cwd = () => '/work', files = {} }: Session = {},
+  {
+    repo = () => HERE,
+    managedByMise = [],
+    cwd = () => '/work',
+    files = {},
+    branches = {},
+    defaultBranch = 'main',
+  }: Session = {},
 ) => {
   on('tool.check', () => ({ decision: 'allow' }))
   on('session.repo', () => ({ value: repo() }))
@@ -65,15 +85,22 @@ const startSession = (
       .map(file => fileEntry(file.slice(file.lastIndexOf('/') + 1))),
   }))
   on('fs.read', (_$, { path }) => ({ value: files[path] ?? '' }))
-  on('process.run', (_$, { argv: [command, subcommand, bin = ''] }) => ({
-    value: {
-      exitCode: command === 'mise' && subcommand === 'which' && managedByMise.includes(bin) ? 0 : 1,
-      stdout: '',
-      stderr: '',
-      isStdoutTruncated: false,
-      isStderrTruncated: false,
-    },
-  }))
+  on('process.run', (_$, { argv, init }) => {
+    const [command, subcommand, bin = ''] = argv
+
+    if (command === 'mise' && subcommand === 'which') {
+      return { value: exited(managedByMise.includes(bin) ? 0 : 1) }
+    }
+
+    switch (argv.join(' ')) {
+      case 'git branch --show-current':
+        return { value: exited(0, `${branches[init?.cwd ?? cwd()] ?? 'feature/x'}\n`) }
+      case 'git symbolic-ref --quiet --short refs/remotes/origin/HEAD':
+        return { value: defaultBranch ? exited(0, `origin/${defaultBranch}\n`) : exited(1) }
+      default:
+        return { value: exited(1) }
+    }
+  })
 }
 
 type Verdict = { decision: string; reason?: string }
@@ -697,6 +724,84 @@ test('lockfile と同じパッケージマネージャのコマンドと、プ�
   ])
 })
 
+test('main への push を拒否し、ブランチから PR を出すよう案内する', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, denied(directPush('main')), [
+    'git push origin main',
+    'git push -u origin HEAD:main',
+    'git push origin feature/x:main',
+    'git push --force origin +main',
+    'git push origin refs/heads/main',
+    'git push origin :main',
+    'git -C /work push origin main',
+    'git add . && git commit -m "feat: x" && git push origin main',
+  ])
+})
+
+test('main にいるときは、ブランチを書かない push と HEAD への push を拒否する', async ($, on) => {
+  startSession(on, { branches: { '/work': 'main' } })
+
+  await expectBash($, denied(directPush('main')), [
+    'git push',
+    'git push origin',
+    'git push -u origin HEAD',
+    'git push origin @',
+    'git push --follow-tags',
+  ])
+})
+
+test('既定ブランチが main でなければ、既定ブランチへの push も拒否する', async ($, on) => {
+  startSession(on, { defaultBranch: 'develop', branches: { '/work': 'develop' } })
+
+  await expectBash($, denied(directPush('develop')), ['git push', 'git push origin develop'])
+  await expectBash($, denied(directPush('main')), ['git push origin main'])
+})
+
+test('既定ブランチがわからないときは、main への push だけを拒否する', async ($, on) => {
+  startSession(on, { defaultBranch: null, branches: { '/work': '' } })
+
+  await expectBash($, denied(directPush('main')), ['git push origin main'])
+  await expectBash($, ALLOWED, ['git push origin', 'git push origin develop'])
+})
+
+test('cd や git -C で移った先のリポジトリのブランチで判定する', async ($, on) => {
+  startSession(on, { branches: { '/Users/k8o/other': 'main' } })
+
+  await expectBash($, denied(directPush('main')), [
+    'cd ~/other && git push',
+    'git -C ~/other push',
+    'git -C /Users/k8o/other push -u origin HEAD',
+  ])
+  await expectBash($, ALLOWED, ['git push'])
+})
+
+test('main 以外のブランチへの push は通す', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, ALLOWED, [
+    'git push',
+    'git push -u origin HEAD',
+    'git push origin feature/x',
+    'git push origin feature/main-menu',
+    'git push origin main-backup',
+    'git push origin v1.0.0',
+    'git push origin --delete feature/old',
+    'git log --grep push',
+    'echo git push origin main',
+  ])
+})
+
+test('main にいても、タグだけの push は通す', async ($, on) => {
+  startSession(on, { branches: { '/work': 'main' } })
+
+  await expectBash($, ALLOWED, [
+    'git push --tags',
+    'git push origin --tags',
+    'git push origin v1.0.0',
+  ])
+})
+
 test('調べている途中で guard が止まったら、通さずに人に確認する', async ($, on) => {
   on('tool.check', () => ({ decision: 'allow' }))
   on('process.run', () => {
@@ -706,5 +811,9 @@ test('調べている途中で guard が止まったら、通さずに人に確�
     throw new Error('リポジトリを読めない')
   })
 
-  await expectBash($, asked(GUARD_FAILED), ['python3 gen.py', 'git commit -m "fix: a/b#1"'])
+  await expectBash($, asked(GUARD_FAILED), [
+    'python3 gen.py',
+    'git commit -m "fix: a/b#1"',
+    'git push origin feature/x',
+  ])
 })

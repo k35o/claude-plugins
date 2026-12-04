@@ -1,5 +1,6 @@
 import type { Register } from 'claude-code'
 
+import { CURRENT_BRANCH, directPushReason, pushesIn } from './direct-pushes'
 import { refsIn, repoOf } from './external-refs'
 import { packageManagerCallsIn, projectAt, wrongManagerReason } from './package-managers'
 import { protectedFileReason, protectedRedirectReason } from './protected-paths'
@@ -99,6 +100,37 @@ export const register: Register = on => {
     )
 
     return wrong.length > 0 ? { decision: 'deny', reason: wrongManagerReason(wrong) } : next(e)
+  }).catch(askPerson)
+
+  on('tool.check', { tool: 'Bash' }, async ($, e, next) => {
+    const command = commandOf(e.input)
+    const pushes = pushesIn(command)
+
+    if (pushes.length === 0) {
+      return next(e)
+    }
+
+    const start = { cwd: await $.session.cwd(), home: (await $.env.get('HOME')) ?? '' }
+    const pushed = await Promise.all(
+      pushes.map(async ({ at, dirs, branches }) => {
+        const cwd = workdirAt(command, at, start, dirs)
+        const [current, remoteHead] = await Promise.all([
+          $.process.run(['git', 'branch', '--show-current'], { cwd }),
+          $.process.run(['git', 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'], {
+            cwd,
+          }),
+        ])
+        const defaultBranch =
+          remoteHead.exitCode === 0 ? remoteHead.stdout.trim().replace(/^[^/]+\//u, '') : 'main'
+
+        return branches
+          .map(branch => (branch === CURRENT_BRANCH ? current.stdout.trim() : branch))
+          .filter(branch => branch === 'main' || branch === defaultBranch)
+      }),
+    )
+    const direct = [...new Set(pushed.flat())]
+
+    return direct.length > 0 ? { decision: 'deny', reason: directPushReason(direct) } : next(e)
   }).catch(askPerson)
 
   on('tool.check', { tool: 'Bash' }, (_$, e, next) => {

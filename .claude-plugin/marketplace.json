@@ -22,7 +22,7 @@
     {
       "name": "guard",
       "source": "./plugins/guard",
-      "description": "Refuses unsafe shell commands, runtimes mise does not manage, backlinks to other repositories and the wrong package manager, and asks before writes to shell and Claude Code configuration"
+      "description": "Refuses unsafe shell commands, runtimes mise does not manage, backlinks to other repositories, the wrong package manager and pushes to main, and asks before writes to shell and Claude Code configuration"
     },
     {
       "name": "practices",
