@@ -1,0 +1,7 @@
+/.github/ @k35o
+/.claude/ @k35o
+/scripts/ @k35o
+package.json @k35o
+tsconfig*.json @k35o
+vite.config.ts @k35o
+/plugins/guard/ @k35o
