@@ -102,6 +102,12 @@ const parseUsage = (text: string): SessionRateLimit[] => {
   })
 }
 
+const parseBehind = (text: string) => {
+  const trimmed = text.trim()
+
+  return /^\d+$/.test(trimmed) && Number(trimmed) > 0 ? Number(trimmed) : undefined
+}
+
 const isReading = (value: unknown): value is Reading =>
   typeof value === 'object' &&
   value !== null &&
@@ -116,6 +122,7 @@ const newer = (a: Reading | undefined, b: Reading | undefined) =>
 let weatherUrl = ''
 let latest: Reading | undefined
 let weather: Weather | undefined
+let behind: number | undefined
 
 // セッションの応答に付く使用率は、他のセッションや端末で使った分が次の応答まで
 // 反映されないので、/usage と同じ取得先からアカウント全体の値を取る。
@@ -181,6 +188,29 @@ const loadWeather = async ($: EngineInterface) => {
   $.ui.invalidate('ui.render')
 }
 
+const cacheHome = async ($: EngineInterface) => {
+  const xdg = await $.env.get('XDG_CACHE_HOME')
+
+  if (xdg) {
+    return xdg
+  }
+
+  const home = await $.env.get('HOME')
+
+  return home && `${home}/.cache`
+}
+
+const loadBehind = async ($: EngineInterface) => {
+  const cache = await cacheHome($)
+  const text = cache && (await $.fs.read(`${cache}/dotfiles-notify/count`).catch(() => undefined))
+  const count = text ? parseBehind(text) : undefined
+
+  if (count !== behind) {
+    behind = count
+    $.ui.invalidate('ui.render')
+  }
+}
+
 export const register: Register = (on, options) => {
   weatherUrl =
     'https://api.open-meteo.com/v1/forecast' +
@@ -194,15 +224,19 @@ export const register: Register = (on, options) => {
 
     // 毎分の更新を分の変わり目に揃える。
     const now = await $.clock.now()
-    $.clock.after(MINUTE - (now % MINUTE), () => {
+    const tick = () => {
       $.ui.invalidate('ui.render')
-      $.clock.every(MINUTE, () => $.ui.invalidate('ui.render'))
+      void loadBehind($)
+    }
+    $.clock.after(MINUTE - (now % MINUTE), () => {
+      tick()
+      $.clock.every(MINUTE, tick)
     })
     // 使用率の確認は分の変わり目に揃えない。揃えると、どのセッションも同じ時刻に
     // 古いと判断して一斉に取りに行く。
     $.clock.every(MINUTE, () => void checkUsage($))
     $.clock.every(WEATHER_INTERVAL, () => void loadWeather($))
-    await Promise.all([checkUsage($), loadWeather($)])
+    await Promise.all([checkUsage($), loadWeather($), loadBehind($)])
 
     return started
   })
@@ -262,6 +296,12 @@ export const register: Register = (on, options) => {
           })}
         </Box>
         <Box flexDirection="row" alignItems="center" gap="sm">
+          {behind !== undefined && (
+            <Box flexDirection="row" alignItems="center" gap="xs">
+              <Text dimColor>dotfiles</Text>
+              <Text tabular>⇣{behind}</Text>
+            </Box>
+          )}
           <Text dimColor>{formatNow(now)}</Text>
           {weather && (
             <Box flexDirection="row" alignItems="center" gap="xs">
