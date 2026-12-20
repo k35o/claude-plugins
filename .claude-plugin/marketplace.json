@@ -12,7 +12,7 @@
     {
       "name": "hud",
       "source": "./plugins/hud",
-      "description": "Usage limits, date, time and weather in a band above the prompt"
+      "description": "Usage limits, date, time, weather and how far dotfiles is behind in a band above the prompt"
     },
     {
       "name": "theme",

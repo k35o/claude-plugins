@@ -58,14 +58,31 @@ const SUNNY = { weather_code: 0, temperature_2m: 18.4, is_day: 1 }
 
 type Answer = { value: HttpResponse } | Promise<{ value: HttpResponse }>
 
+const HOME = '/home/user'
+const COUNT_FILE = '/home/user/.cache/dotfiles-notify/count'
+
 type World = {
   usage?: () => Answer
   weather?: () => Answer
   authorization?: SessionAuthorization
+  env?: Record<string, string>
+  files?: Record<string, string>
 }
 
 const startSession = (on: On, world: World = {}) => {
   const clock = mock.clock(on, { now: NOW })
+  const files = { ...world.files }
+
+  mock.env(on, world.env ?? { HOME })
+  on('fs.read', (_, e) => {
+    const text = files[e.path]
+
+    if (text === undefined) {
+      throw new Error(`read ${e.path} failed: ENOENT`)
+    }
+
+    return { value: text }
+  })
   const requests: { url: string; headers?: Record<string, string>; auth?: string }[] = []
   const usage = world.usage ?? (() => ok(USAGE))
   const weather = world.weather ?? (() => ok({ current: SUNNY, daily: TODAY }))
@@ -92,7 +109,7 @@ const startSession = (on: On, world: World = {}) => {
     return e.url === USAGE_URL ? usage() : weather()
   })
 
-  return { clock, requests, store }
+  return { clock, requests, store, files }
 }
 
 const start = ($: Engine) =>
@@ -330,4 +347,71 @@ test('天気が取れなければ天気を出さず、日付と時刻は出す',
   expect((await ui.find({ type: 'Text', text: /14:32/ }))?.text).toBe('11/9(月) 14:32')
   expect(await ui.find({ type: 'Text', text: /°/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('dotfiles が遅れていれば、帯の日付の前に dotfiles ⇣N を出す', async ($, on) => {
+  startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  await start($)
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    const texts = (await ui.findAll({ type: 'Text' })).map(text => text.text)
+
+    expect(texts.slice(-6)).toEqual([
+      'dotfiles',
+      '⇣16',
+      '11/9(月) 14:32',
+      '☀️ 18°',
+      '20°/9°',
+      '☂ 30%',
+    ])
+    await ui.unmount()
+  }
+})
+
+test('XDG_CACHE_HOME があれば、その下の件数を読む', async ($, on) => {
+  startSession(on, {
+    env: { HOME, XDG_CACHE_HOME: '/var/cache/user' },
+    files: { [COUNT_FILE]: '16\n', '/var/cache/user/dotfiles-notify/count': '2\n' },
+  })
+  await start($)
+
+  expect(await bandTexts($)).toContain('⇣2')
+})
+
+test('dotfiles の遅れは分が変わるごとに読み直す', async ($, on) => {
+  const { clock, files } = startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  await start($)
+
+  files[COUNT_FILE] = '3\n'
+  await clock.advance(60_000)
+
+  expect(await bandTexts($)).toContain('⇣3')
+
+  delete files[COUNT_FILE]
+  await clock.advance(60_000)
+
+  expect(await bandTexts($)).not.toContain('dotfiles')
+})
+
+for (const [name, count] of [
+  ['0', '0\n'],
+  ['空', ''],
+  ['小数', '1.5\n'],
+  ['負の数', '-2\n'],
+  ['数でない文字', 'behind\n'],
+] as const) {
+  test(`dotfiles の件数が${name}なら、dotfiles を出さない`, async ($, on) => {
+    startSession(on, { files: { [COUNT_FILE]: count } })
+    await start($)
+
+    expect(await bandTexts($)).not.toContain('dotfiles')
+  })
+}
+
+test('dotfiles の件数のファイルがなければ、dotfiles を出さない', async ($, on) => {
+  startSession(on)
+  await start($)
+
+  expect(await bandTexts($)).not.toContain('dotfiles')
 })
