@@ -349,17 +349,52 @@ test('天気が取れなければ天気を出さず、日付と時刻は出す',
   await ui.unmount()
 })
 
-test('dotfiles が遅れていれば、帯の日付の前に dotfiles ⇣N を出す', async ($, on) => {
+// プロンプト欄の書きかけを draft で決め、ボタンが入れたものと出したトーストを記録する。
+const promptBox = (on: On, draft = '') => {
+  const fills: string[] = []
+  const toasts: string[] = []
+
+  on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
+  on('prompt.fill', (_, e) => {
+    fills.push(e.text)
+
+    return { isFilled: true }
+  })
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
+
+  return { fills, toasts }
+}
+
+const dotfilesButton = async ($: Engine) => {
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const button = await ui.find({ type: 'Button', key: 'dotfiles' })
+  await ui.unmount()
+
+  return button
+}
+
+test('dotfiles が遅れていれば、帯の日付の左に件数を付けずに更新ボタンを出す', async ($, on) => {
   startSession(on, { files: { [COUNT_FILE]: '16\n' } })
   await start($)
 
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    const texts = (await ui.findAll({ type: 'Text' })).map(text => text.text)
+    const shown = (await ui.findAll({}))
+      .filter(element => element.type === 'Text' || element.type === 'Button')
+      .map(element => element.text)
 
-    expect(texts.slice(-6)).toEqual([
-      'dotfiles',
-      '⇣16',
+    expect(shown).toEqual([
+      '5h',
+      '42%',
+      '16:00',
+      '7d',
+      '88%',
+      '11/14',
+      'dotfiles を更新',
       '11/9(月) 14:32',
       '☀️ 18°',
       '20°/9°',
@@ -369,29 +404,54 @@ test('dotfiles が遅れていれば、帯の日付の前に dotfiles ⇣N を�
   }
 })
 
+test('更新ボタンを押すと、プロンプト欄に !ds を入れる', async ($, on) => {
+  startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  const { fills } = promptBox(on)
+  await start($)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'dotfiles' })
+  await ui.unmount()
+
+  expect(fills).toEqual(['!ds'])
+})
+
+test('プロンプト欄に書きかけがあれば、上書きせずに空にするよう知らせる', async ($, on) => {
+  startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  const { fills, toasts } = promptBox(on, '書きかけ')
+  await start($)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'dotfiles' })
+  await ui.unmount()
+
+  expect(fills).toEqual([])
+  expect(toasts).toEqual(['プロンプト欄を空にしてから押してください'])
+})
+
 test('XDG_CACHE_HOME があれば、その下の件数を読む', async ($, on) => {
   startSession(on, {
     env: { HOME, XDG_CACHE_HOME: '/var/cache/user' },
-    files: { [COUNT_FILE]: '16\n', '/var/cache/user/dotfiles-notify/count': '2\n' },
+    files: { '/var/cache/user/dotfiles-notify/count': '2\n' },
   })
   await start($)
 
-  expect(await bandTexts($)).toContain('⇣2')
+  expect(await dotfilesButton($)).toBeDefined()
 })
 
 test('dotfiles の遅れは分が変わるごとに読み直す', async ($, on) => {
-  const { clock, files } = startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  const { clock, files } = startSession(on)
   await start($)
 
   files[COUNT_FILE] = '3\n'
   await clock.advance(60_000)
 
-  expect(await bandTexts($)).toContain('⇣3')
+  expect(await dotfilesButton($)).toBeDefined()
 
   delete files[COUNT_FILE]
   await clock.advance(60_000)
 
-  expect(await bandTexts($)).not.toContain('dotfiles')
+  expect(await dotfilesButton($)).toBeUndefined()
 })
 
 for (const [name, count] of [
@@ -401,17 +461,17 @@ for (const [name, count] of [
   ['負の数', '-2\n'],
   ['数でない文字', 'behind\n'],
 ] as const) {
-  test(`dotfiles の件数が${name}なら、dotfiles を出さない`, async ($, on) => {
+  test(`dotfiles の件数が${name}なら、更新ボタンを出さない`, async ($, on) => {
     startSession(on, { files: { [COUNT_FILE]: count } })
     await start($)
 
-    expect(await bandTexts($)).not.toContain('dotfiles')
+    expect(await dotfilesButton($)).toBeUndefined()
   })
 }
 
-test('dotfiles の件数のファイルがなければ、dotfiles を出さない', async ($, on) => {
+test('dotfiles の件数のファイルがなければ、更新ボタンを出さない', async ($, on) => {
   startSession(on)
   await start($)
 
-  expect(await bandTexts($)).not.toContain('dotfiles')
+  expect(await dotfilesButton($)).toBeUndefined()
 })

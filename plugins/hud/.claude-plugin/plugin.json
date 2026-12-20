@@ -1,7 +1,7 @@
 {
   "name": "hud",
-  "version": "0.4.0",
-  "description": "Usage limits, date, time, weather and how far dotfiles is behind in a band above the prompt",
+  "version": "0.5.0",
+  "description": "Usage limits, date, time, weather and a dotfiles update button in a band above the prompt",
   "author": { "name": "k8o" },
   "userConfig": {
     "latitude": {
