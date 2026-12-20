@@ -23,6 +23,7 @@ const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: '7d' }
 const BAR_WIDTH = 48
 const BAR_HEIGHT = 6
+const DOTFILES_UPDATE = '!ds'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -102,10 +103,10 @@ const parseUsage = (text: string): SessionRateLimit[] => {
   })
 }
 
-const parseBehind = (text: string) => {
-  const trimmed = text.trim()
+const isBehind = (text: string) => {
+  const count = text.trim()
 
-  return /^\d+$/.test(trimmed) && Number(trimmed) > 0 ? Number(trimmed) : undefined
+  return /^\d+$/.test(count) && Number(count) > 0
 }
 
 const isReading = (value: unknown): value is Reading =>
@@ -122,7 +123,7 @@ const newer = (a: Reading | undefined, b: Reading | undefined) =>
 let weatherUrl = ''
 let latest: Reading | undefined
 let weather: Weather | undefined
-let behind: number | undefined
+let isDotfilesBehind = false
 
 // セッションの応答に付く使用率は、他のセッションや端末で使った分が次の応答まで
 // 反映されないので、/usage と同じ取得先からアカウント全体の値を取る。
@@ -203,12 +204,22 @@ const cacheHome = async ($: EngineInterface) => {
 const loadBehind = async ($: EngineInterface) => {
   const cache = await cacheHome($)
   const text = cache && (await $.fs.read(`${cache}/dotfiles-notify/count`).catch(() => undefined))
-  const count = text ? parseBehind(text) : undefined
+  const behind = text ? isBehind(text) : false
 
-  if (count !== behind) {
-    behind = count
+  if (behind !== isDotfilesBehind) {
+    isDotfilesBehind = behind
     $.ui.invalidate('ui.render')
   }
+}
+
+const fillDotfilesUpdate = async ($: EngineInterface) => {
+  const { text } = await $.prompt.read()
+
+  if (text !== '') {
+    $.ui.toast('プロンプト欄を空にしてから押してください')
+    return
+  }
+  await $.prompt.fill({ text: DOTFILES_UPDATE })
 }
 
 export const register: Register = (on, options) => {
@@ -257,7 +268,7 @@ export const register: Register = (on, options) => {
     }
 
     const elements = $.ui.resolve(e)
-    const { Box, Text } = elements
+    const { Box, Button, Text } = elements
     const now = new Date(await $.clock.now())
 
     // ターミナルは Svg を alt の文字で描くので、そこでだけ Box の背景色でバーを描く。
@@ -296,11 +307,12 @@ export const register: Register = (on, options) => {
           })}
         </Box>
         <Box flexDirection="row" alignItems="center" gap="sm">
-          {behind !== undefined && (
-            <Box flexDirection="row" alignItems="center" gap="xs">
-              <Text dimColor>dotfiles</Text>
-              <Text tabular>⇣{behind}</Text>
-            </Box>
+          {isDotfilesBehind && (
+            <Button
+              key="dotfiles"
+              label="dotfiles を更新"
+              onPress={() => fillDotfilesUpdate($)}
+            />
           )}
           <Text dimColor>{formatNow(now)}</Text>
           {weather && (

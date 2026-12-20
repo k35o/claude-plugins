@@ -5,7 +5,7 @@ k8o 個人用の Claude Code プラグイン marketplace。
 | プラグイン | 内容 |
 | --- | --- |
 | `mcp` | グローバルに使う MCP サーバを宣言的に管理する |
-| `hud` | プロンプト上の帯に、使用上限と日付・時刻・天気、dotfiles の遅れを出す |
+| `hud` | プロンプト上の帯に、使用上限と日付・時刻・天気、dotfiles の更新ボタンを出す |
 | `theme` | アプリの色と会話の裏の背景を、k8o.me のダークの見た目にする |
 | `guard` | 危険なシェルコマンド、mise で管理していない言語の実行、他のリポジトリへの被リンクになる参照、パッケージマネージャの取り違え、main への直接の push、Conventional Commits でないコミットを実行前に拒否し、設定ファイルへの書き込みを人に確認する |
 | `practices` | コードを書く、レビューするときの k8o の判断基準を、スキルとして配る |
@@ -43,12 +43,12 @@ claude plugin marketplace update k8o
 
 ## hud
 
-プロンプト上の帯の左に 5時間・7日の使用率とリセット時刻を、右に dotfiles の遅れと日付・時刻・天気（今日の最高・最低気温と降水確率つき）を出す。
+プロンプト上の帯の左に 5時間・7日の使用率とリセット時刻を、右に dotfiles の更新ボタンと日付・時刻・天気（今日の最高・最低気温と降水確率つき）を出す。
 
 - 使用率はサブスクリプションで使っているときだけ出る。開いているセッションのどれかが取った一番新しい値を出し、1 分より古くなったら取り直す。
 - 天気は [Open-Meteo](https://open-meteo.com/) から 30 分ごとに取る。API キーは要らない。
 - 場所は東京駅の緯度経度が既定。設定メニューの `hud` の緯度・経度で変える。
-- dotfiles の遅れは、dotfiles の `dotfiles-check.sh` が `${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-notify/count` に書いたコミット数を `dotfiles ⇣N` として出す。毎分読み直し、ファイルがないときや 0 のときは出さない。
+- dotfiles の `dotfiles-check.sh` が `${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-notify/count` に 1 以上のコミット数を書いているあいだ、「dotfiles を更新」ボタンを出す。件数は毎分読み直す。押すとプロンプト欄に `!ds` を入れるので、Enter で dotfiles の `ds` を走らせる。プロンプト欄に書きかけがあれば上書きしない。
 
 ## theme
 
