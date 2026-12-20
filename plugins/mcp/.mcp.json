@@ -4,12 +4,6 @@
       "type": "http",
       "url": "https://mcp.mdn.mozilla.net/"
     },
-    "fnox": {
-      "command": "fnox",
-      "args": [
-        "mcp"
-      ]
-    },
     "vercel": {
       "type": "http",
       "url": "https://mcp.vercel.com"
