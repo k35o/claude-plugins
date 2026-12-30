@@ -23,7 +23,11 @@ const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: '7d' }
 const BAR_WIDTH = 48
 const BAR_HEIGHT = 6
-const DOTFILES_UPDATE = '!ds'
+// プロンプト欄に `!ds` を入れても bash モードにはならず、ただの文字として送られるので、
+// ここから走らせる。ds は zsh の alias なので、.zshrc を読んでから eval で展開する。
+// 開いているプロジェクトの mise の設定で `mise install` しないよう、ホームに移る。
+const DOTFILES_UPDATE = ['zsh', '-c', 'cd; source ~/.zshrc; eval ds']
+const FAILURE_LINES = 20
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -124,6 +128,7 @@ let weatherUrl = ''
 let latest: Reading | undefined
 let weather: Weather | undefined
 let isDotfilesBehind = false
+let isDotfilesUpdating = false
 
 // セッションの応答に付く使用率は、他のセッションや端末で使った分が次の応答まで
 // 反映されないので、/usage と同じ取得先からアカウント全体の値を取る。
@@ -212,14 +217,36 @@ const loadBehind = async ($: EngineInterface) => {
   }
 }
 
-const fillDotfilesUpdate = async ($: EngineInterface) => {
-  const { text } = await $.prompt.read()
+const runDotfilesUpdate = async ($: EngineInterface) => {
+  let output = ''
 
-  if (text !== '') {
-    $.ui.toast('プロンプト欄を空にしてから押してください')
-    return
+  try {
+    const child = $.process.spawn({ argv: DOTFILES_UPDATE })
+
+    for await (const { text } of child) {
+      output += text
+    }
+
+    return { isUpdated: (await child.result).code === 0, output }
+  } catch (error) {
+    return { isUpdated: false, output: `${output}\n${error}` }
   }
-  await $.prompt.fill({ text: DOTFILES_UPDATE })
+}
+
+const updateDotfiles = async ($: EngineInterface) => {
+  isDotfilesUpdating = true
+  $.ui.invalidate('ui.render')
+
+  const { isUpdated, output } = await runDotfilesUpdate($)
+
+  $.ui.log(
+    isUpdated
+      ? 'dotfiles を更新しました'
+      : ['dotfiles の更新に失敗しました', ...output.trim().split('\n').slice(-FAILURE_LINES)].join('\n'),
+  )
+  await loadBehind($)
+  isDotfilesUpdating = false
+  $.ui.invalidate('ui.render')
 }
 
 export const register: Register = (on, options) => {
@@ -307,12 +334,16 @@ export const register: Register = (on, options) => {
           })}
         </Box>
         <Box flexDirection="row" alignItems="center" gap="sm">
-          {isDotfilesBehind && (
-            <Button
-              key="dotfiles"
-              label="dotfiles を更新"
-              onPress={() => fillDotfilesUpdate($)}
-            />
+          {isDotfilesUpdating ? (
+            <Text dimColor>dotfiles を更新中…</Text>
+          ) : (
+            isDotfilesBehind && (
+              <Button
+                key="dotfiles"
+                label="dotfiles を更新"
+                onPress={() => void updateDotfiles($)}
+              />
+            )
           )}
           <Text dimColor>{formatNow(now)}</Text>
           {weather && (
