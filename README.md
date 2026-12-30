@@ -48,7 +48,7 @@ claude plugin marketplace update k8o
 - 使用率はサブスクリプションで使っているときだけ出る。開いているセッションのどれかが取った一番新しい値を出し、1 分より古くなったら取り直す。
 - 天気は [Open-Meteo](https://open-meteo.com/) から 30 分ごとに取る。API キーは要らない。
 - 場所は東京駅の緯度経度が既定。設定メニューの `hud` の緯度・経度で変える。
-- dotfiles の `dotfiles-check.sh` が `${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-notify/count` に 1 以上のコミット数を書いているあいだ、「dotfiles を更新」ボタンを出す。件数は毎分読み直す。押すとプロンプト欄に `!ds` を入れるので、Enter で dotfiles の `ds` を走らせる。プロンプト欄に書きかけがあれば上書きしない。
+- dotfiles の `dotfiles-check.sh` が `${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-notify/count` に 1 以上のコミット数を書いているあいだ、「dotfiles を更新」ボタンを出す。件数は毎分読み直す。押すとその場で dotfiles の `ds` をホームディレクトリで走らせ、終わるまでボタンの代わりに「dotfiles を更新中…」と出す。結果は会話に 1 行で出し、失敗したら出力の末尾 20 行も付ける。更新中にセッションを閉じると、`ds` も途中で止まる。
 
 ## theme
 

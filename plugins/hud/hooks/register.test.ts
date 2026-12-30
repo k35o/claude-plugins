@@ -349,24 +349,40 @@ test('天気が取れなければ天気を出さず、日付と時刻は出す',
   await ui.unmount()
 })
 
-// プロンプト欄の書きかけを draft で決め、ボタンが入れたものと出したトーストを記録する。
-const promptBox = (on: On, draft = '') => {
-  const fills: string[] = []
-  const toasts: string[] = []
+type Exit = { code: number; output?: string }
 
-  on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
-  on('prompt.fill', (_, e) => {
-    fills.push(e.text)
-
-    return { isFilled: true }
+// ds を走らせる代わりに、finish を呼ぶまで終わらない子プロセスを返す。
+const dotfilesUpdate = (on: On) => {
+  const commands: (readonly string[])[] = []
+  const logs: string[] = []
+  let finish: (exit: Exit) => void = () => {}
+  const exited = new Promise<Exit>(resolve => {
+    finish = resolve
   })
-  on('ui.toast', (_, e) => {
-    toasts.push(e.text)
+
+  on('process.spawn', async function* (_, e) {
+    commands.push(e.argv)
+    const { code, output } = await exited
+
+    if (output !== undefined) {
+      yield { stream: 'stderr', text: output }
+    }
+
+    return { value: { code, signal: null } }
+  })
+  on('ui.log', (_, e) => {
+    logs.push(e.text)
 
     return { value: undefined }
   })
 
-  return { fills, toasts }
+  return { commands, logs, finish }
+}
+
+const pressUpdate = async ($: Engine) => {
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  await ui.press({ key: 'dotfiles' })
+  await ui.unmount()
 }
 
 const dotfilesButton = async ($: Engine) => {
@@ -404,29 +420,59 @@ test('dotfiles が遅れていれば、帯の日付の左に件数を付けず�
   }
 })
 
-test('更新ボタンを押すと、プロンプト欄に !ds を入れる', async ($, on) => {
-  startSession(on, { files: { [COUNT_FILE]: '16\n' } })
-  const { fills } = promptBox(on)
+test('更新ボタンを押すと、その場で ds を走らせ、終わるまでボタンの代わりに更新中と出す', async ($, on) => {
+  const { clock, files } = startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  const { commands, logs, finish } = dotfilesUpdate(on)
   await start($)
 
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  await ui.press({ key: 'dotfiles' })
-  await ui.unmount()
+  await pressUpdate($)
+  await clock.settle()
 
-  expect(fills).toEqual(['!ds'])
+  expect(commands).toEqual([['zsh', '-c', 'cd; source ~/.zshrc; eval ds']])
+  expect(await dotfilesButton($)).toBeUndefined()
+  expect(await bandTexts($)).toContain('dotfiles を更新中…')
+
+  delete files[COUNT_FILE]
+  finish({ code: 0 })
+  await clock.settle()
+
+  expect(await dotfilesButton($)).toBeUndefined()
+  expect(await bandTexts($)).not.toContain('dotfiles を更新中…')
+  expect(logs).toEqual(['dotfiles を更新しました'])
 })
 
-test('プロンプト欄に書きかけがあれば、上書きせずに空にするよう知らせる', async ($, on) => {
-  startSession(on, { files: { [COUNT_FILE]: '16\n' } })
-  const { fills, toasts } = promptBox(on, '書きかけ')
+test('更新に失敗したら、出力の末尾 20 行を会話に出し、ボタンを戻す', async ($, on) => {
+  const { clock } = startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  const { logs, finish } = dotfilesUpdate(on)
   await start($)
 
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  await ui.press({ key: 'dotfiles' })
-  await ui.unmount()
+  await pressUpdate($)
+  const lines = Array.from({ length: 21 }, (_, i) => `line ${i + 1}`)
+  finish({ code: 1, output: lines.join('\n') + '\n' })
+  await clock.settle()
 
-  expect(fills).toEqual([])
-  expect(toasts).toEqual(['プロンプト欄を空にしてから押してください'])
+  expect(logs).toEqual([['dotfiles の更新に失敗しました', ...lines.slice(1)].join('\n')])
+  expect(await dotfilesButton($)).toBeDefined()
+})
+
+test('ds を始められなければ、失敗を会話に出し、ボタンを戻す', async ($, on) => {
+  const { clock } = startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  const logs: string[] = []
+  on('process.spawn', async function* () {
+    throw new Error('spawn zsh ENOENT')
+  })
+  on('ui.log', (_, e) => {
+    logs.push(e.text)
+
+    return { value: undefined }
+  })
+  await start($)
+
+  await pressUpdate($)
+  await clock.settle()
+
+  expect(logs).toEqual([expect.stringContaining('dotfiles の更新に失敗しました\n')])
+  expect(await dotfilesButton($)).toBeDefined()
 })
 
 test('XDG_CACHE_HOME があれば、その下の件数を読む', async ($, on) => {
