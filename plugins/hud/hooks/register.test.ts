@@ -475,6 +475,24 @@ test('ds を始められなければ、失敗を会話に出し、ボタンを�
   expect(await dotfilesButton($)).toBeDefined()
 })
 
+test('更新の後に件数を読み直せなくても、更新中のままにせずボタンを戻す', async ($, on) => {
+  let isEnvReadable = true
+  on('env.get', { name: 'HOME' }, (_, e, next) =>
+    isEnvReadable ? next(e) : { deny: 'HOME is unreadable' },
+  )
+  const { clock } = startSession(on, { files: { [COUNT_FILE]: '16\n' } })
+  const { finish } = dotfilesUpdate(on)
+  await start($)
+
+  await pressUpdate($)
+  isEnvReadable = false
+  finish({ code: 1 })
+  await clock.settle()
+
+  expect(await bandTexts($)).not.toContain('dotfiles を更新中…')
+  expect(await dotfilesButton($)).toBeDefined()
+})
+
 test('XDG_CACHE_HOME があれば、その下の件数を読む', async ($, on) => {
   startSession(on, {
     env: { HOME, XDG_CACHE_HOME: '/var/cache/user' },

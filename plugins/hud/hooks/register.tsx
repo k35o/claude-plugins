@@ -237,16 +237,19 @@ const updateDotfiles = async ($: EngineInterface) => {
   isDotfilesUpdating = true
   $.ui.invalidate('ui.render')
 
-  const { isUpdated, output } = await runDotfilesUpdate($)
+  try {
+    const { isUpdated, output } = await runDotfilesUpdate($)
 
-  $.ui.log(
-    isUpdated
-      ? 'dotfiles を更新しました'
-      : ['dotfiles の更新に失敗しました', ...output.trim().split('\n').slice(-FAILURE_LINES)].join('\n'),
-  )
-  await loadBehind($)
-  isDotfilesUpdating = false
-  $.ui.invalidate('ui.render')
+    $.ui.log(
+      isUpdated
+        ? 'dotfiles を更新しました'
+        : ['dotfiles の更新に失敗しました', ...output.trim().split('\n').slice(-FAILURE_LINES)].join('\n'),
+    )
+    await loadBehind($)
+  } finally {
+    isDotfilesUpdating = false
+    $.ui.invalidate('ui.render')
+  }
 }
 
 export const register: Register = (on, options) => {
@@ -341,7 +344,9 @@ export const register: Register = (on, options) => {
               <Button
                 key="dotfiles"
                 label="dotfiles を更新"
-                onPress={() => void updateDotfiles($)}
+                onPress={() => {
+                  updateDotfiles($).catch(error => $.ui.log(String(error), { to: 'debug' }))
+                }}
               />
             )
           )}
