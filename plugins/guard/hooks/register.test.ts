@@ -48,6 +48,7 @@ type Session = {
   files?: Record<string, string>
   branches?: Record<string, string>
   defaultBranch?: string | null
+  home?: string
 }
 
 const fileEntry = (name: string): FsEntry => ({
@@ -76,12 +77,13 @@ const startSession = (
     files = {},
     branches = {},
     defaultBranch = 'main',
+    home = '/Users/k8o',
   }: Session = {},
 ) => {
   on('tool.check', () => ({ decision: 'allow' }))
   on('session.repo', () => ({ value: repo() }))
   on('session.cwd', () => ({ value: cwd() }))
-  on('env.get', (_$, { name }) => ({ value: name === 'HOME' ? '/Users/k8o' : undefined }))
+  on('env.get', (_$, { name }) => ({ value: name === 'HOME' ? home : undefined }))
   on('fs.list', (_$, { path }) => ({
     value: Object.keys(files)
       .filter(file => file.slice(0, file.lastIndexOf('/')) === path)
@@ -291,6 +293,18 @@ test('シェル起動ファイルや ~/.ssh にシェルから書き込むとき
     'echo x >> "$HOME/.config/zsh/aliases.zsh"',
     'echo k | tee -a ~/.ssh/authorized_keys',
   ])
+})
+
+test('ホームが /Users や /home の外にあっても、シェル起動ファイルへの書き込みは人に確認する', async ($, on) => {
+  startSession(on, { home: '/opt/users/me' })
+
+  await expectBash($, asked(WRITE_SHELL_CONFIG), [
+    'echo x >> ~/.zshrc',
+    'echo x >> "$HOME/.ssh/config"',
+    'cd ~ && echo x >> .zshrc',
+  ])
+  await expectEditAndWrite($, asked(WRITE_SHELL_CONFIG), ['/opt/users/me/.zshrc'])
+  await expectEditAndWrite($, ALLOWED, ['/opt/users/me/project/.zshrc'])
 })
 
 test('Claude Code の設定やフック、プラグインにシェルから書き込むときは、人に確認する', async ($, on) => {

@@ -6,8 +6,9 @@ const WRITE_SHELL_CONFIG =
 const WRITE_AGENT_CONFIG =
   'Claude Code の設定やフック、プラグイン（.claude/settings*.json、hooks、plugins）への書き込みです。権限やガードを外す経路になり得ます。'
 
+const ANY_HOME = /^(?:\/root|\/home\/[^/]+|\/Users\/[^/]+)(?=\/)/iu
 const SHELL_CONFIG =
-  /^(?:\/root|\/home\/[^/]+|\/Users\/[^/]+)\/\.(?:ssh\/|zshrc|zshenv|zprofile|zlogin|bashrc|bash_profile|bash_login|profile\b|gitconfig|config\/zsh\/)/iu
+  /^\/\.(?:ssh\/|zshrc|zshenv|zprofile|zlogin|bashrc|bash_profile|bash_login|profile\b|gitconfig|config\/zsh\/)/iu
 const AGENT_CONFIG = /\.claude\/(?:settings[\w.-]*\.json|hooks\/|plugins\/)/iu
 
 const WRITES = new Set(['>', '>>', '>|', '>&', '&>', '&>>', '<>'])
@@ -24,10 +25,14 @@ export const fileWritesIn = (commands: Command[]): FileWrite[] =>
     ].map(path => ({ command, path })),
   )
 
-export const protectedFileReason = (path: string) => {
+const isShellConfig = (file: string, home: string) =>
+  SHELL_CONFIG.test(file.replace(ANY_HOME, '')) ||
+  (file.startsWith(`${home}/`) && SHELL_CONFIG.test(file.slice(home.length)))
+
+export const protectedFileReason = (path: string, home: string) => {
   const file = normalized(path)
 
-  return SHELL_CONFIG.test(file)
+  return isShellConfig(file, home)
     ? WRITE_SHELL_CONFIG
     : AGENT_CONFIG.test(file)
       ? WRITE_AGENT_CONFIG
@@ -37,6 +42,6 @@ export const protectedFileReason = (path: string) => {
 export const protectedWriteReason = (writes: FileWrite[], start: Start) =>
   writes
     .map(({ command, path }) =>
-      protectedFileReason(resolved(workdirOf(command, start), path, start)),
+      protectedFileReason(resolved(workdirOf(command, start), path, start), start.home),
     )
     .find(reason => reason !== undefined)

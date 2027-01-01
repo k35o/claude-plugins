@@ -156,8 +156,9 @@ export const register: Register = on => {
     return reason ? { decision: 'ask', reason } : next(e)
   }).catch(askPerson)
 
-  on('tool.check', { tool: ['Edit', 'Write'] }, (_$, e, next) => {
-    const reason = protectedFileReason(pathOf(e.input))
+  on('tool.check', { tool: ['Edit', 'Write'] }, async ($, e, next) => {
+    const home = (await $.env.get('HOME')) ?? ''
+    const reason = protectedFileReason(pathOf(e.input), home)
 
     return reason ? { decision: 'ask', reason } : next(e)
   }).catch(askPerson)
