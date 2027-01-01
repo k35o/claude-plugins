@@ -107,6 +107,7 @@ push は、送り先が main か既定ブランチ（`origin/HEAD` の指す先�
 | --- | --- |
 | `practices:react` | React のコンポーネントやフックを書く、直す、レビューする |
 | `practices:testing` | テストを書く、設計する、レビューする |
+| `practices:api` | HTTP の API を設計する、エンドポイントを足す、外部の API を呼ぶ |
 | `practices:typescript` | TypeScript の型を設計する、書く、レビューする |
 | `practices:security` | 変更をレビューする（`/code-review` と `/security-review` を含む）。ハードルールに反する箇所を必ず指摘する |
 
