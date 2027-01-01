@@ -14,12 +14,13 @@ Mockで「呼ばれたこと」だけを検証すると、プロダクトコー�
 
 ```tsx
 // ❌ 実装の内部構造に結合
-const mockRepo = jest.fn().mockReturnValue(user);
-service.getUser(1);
-expect(mockRepo).toHaveBeenCalledWith(1);
+const findById = vi.fn().mockReturnValue(user);
+new UserService({ findById }).getUser(1);
+expect(findById).toHaveBeenCalledWith(1);
 
 // ✅ 振る舞いで検証
-const result = service.getUser(1);
+const users = new InMemoryUserRepository([{ id: 1, name: 'Alice' }]);
+const result = new UserService(users).getUser(1);
 expect(result).toEqual({ id: 1, name: 'Alice' });
 ```
 
