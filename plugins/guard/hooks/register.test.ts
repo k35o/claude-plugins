@@ -206,6 +206,13 @@ test('fnox から秘密の値を出力するコマンドを拒否する', async 
     'fnox -P bot get K35O_BOT_APP_ID',
     'fnox --no-color export -f env',
     'fnox --profile bot env',
+    'fnox list --values',
+    'fnox ls -V',
+    'fnox -P cloudflare list -fV | cat',
+    'fnox exec -P cloudflare -- env',
+    'fnox exec -P cloudflare -- env | sort',
+    'fnox exec -- /usr/bin/printenv CLOUDFLARE_API_TOKEN',
+    'fnox x printenv',
   ])
 })
 
@@ -250,7 +257,9 @@ test('秘密を出力せずコマンドに渡すだけの fnox は通す', async
   await expectBash($, ALLOWED, [
     'fnox exec -P cloudflare -- wrangler deploy',
     'fnox exec -- echo get',
+    'fnox exec -- env NODE_ENV=production pnpm run deploy',
     'fnox list',
+    'fnox list --full',
   ])
 })
 
