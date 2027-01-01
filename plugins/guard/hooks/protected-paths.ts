@@ -1,30 +1,42 @@
-import { normalized } from './shell'
+import { normalized, resolved, type Start, workdirOf } from './paths'
+import { argsOf, type Command, nameOf, operandsOf } from './shell'
 
 const WRITE_SHELL_CONFIG =
   'シェル起動ファイル（~/.zshrc、~/.zshenv、~/.config/zsh/ など）や ~/.ssh への書き込みです。自動実行や認証情報の改ざんの経路になり得ます。'
 const WRITE_AGENT_CONFIG =
   'Claude Code の設定やフック、プラグイン（.claude/settings*.json、hooks、plugins）への書き込みです。権限やガードを外す経路になり得ます。'
 
-// 同じ対象をシェルの書き込み先と Edit、Write のパスの両方で見るので、正規表現をリテラルで書かずに断片から組み立てる。
-const HOME = String.raw`(?:~|\$HOME|\$\{HOME\}|\/root|\/home\/[^/\s]+|\/Users\/[^/\s]+)`
-const SHELL_CONFIG = String.raw`\.(?:ssh\/|zshrc|zshenv|zprofile|zlogin|bashrc|bash_profile|bash_login|profile\b|gitconfig|config\/zsh\/)`
-const AGENT_CONFIG = String.raw`\.claude\/(?:settings[\w.-]*\.json|hooks\/|plugins\/)`
-const REDIRECT = String.raw`(?:>>?|\btee\b(?:\s+-[a-zA-Z]+)*)\s*["']?`
+const SHELL_CONFIG =
+  /^(?:\/root|\/home\/[^/]+|\/Users\/[^/]+)\/\.(?:ssh\/|zshrc|zshenv|zprofile|zlogin|bashrc|bash_profile|bash_login|profile\b|gitconfig|config\/zsh\/)/iu
+const AGENT_CONFIG = /\.claude\/(?:settings[\w.-]*\.json|hooks\/|plugins\/)/iu
 
-const SHELL_CONFIG_REDIRECT = new RegExp(String.raw`${REDIRECT}${HOME}?\/?${SHELL_CONFIG}`, 'iu')
-const AGENT_CONFIG_REDIRECT = new RegExp(String.raw`${REDIRECT}[^\s"'|;&<>]*${AGENT_CONFIG}`, 'u')
-const SHELL_CONFIG_FILE = new RegExp(String.raw`^${HOME}\/${SHELL_CONFIG}`, 'iu')
-const AGENT_CONFIG_FILE = new RegExp(AGENT_CONFIG, 'u')
+const WRITES = new Set(['>', '>>', '>|', '>&', '&>', '&>>', '<>'])
 
-const reasonFor = (text: string, shellConfig: RegExp, agentConfig: RegExp) =>
-  shellConfig.test(text)
+export type FileWrite = { command: Command; path: string }
+
+export const fileWritesIn = (commands: Command[]): FileWrite[] =>
+  commands.flatMap(command =>
+    [
+      ...command.redirects
+        .filter(({ operator }) => WRITES.has(operator))
+        .map(({ target }) => target.text),
+      ...(nameOf(command) === 'tee' ? operandsOf(argsOf(command)) : []),
+    ].map(path => ({ command, path })),
+  )
+
+export const protectedFileReason = (path: string) => {
+  const file = normalized(path)
+
+  return SHELL_CONFIG.test(file)
     ? WRITE_SHELL_CONFIG
-    : agentConfig.test(text)
+    : AGENT_CONFIG.test(file)
       ? WRITE_AGENT_CONFIG
       : undefined
+}
 
-export const protectedRedirectReason = (command: string) =>
-  reasonFor(command, SHELL_CONFIG_REDIRECT, AGENT_CONFIG_REDIRECT)
-
-export const protectedFileReason = (path: string) =>
-  reasonFor(normalized(path), SHELL_CONFIG_FILE, AGENT_CONFIG_FILE)
+export const protectedWriteReason = (writes: FileWrite[], start: Start) =>
+  writes
+    .map(({ command, path }) =>
+      protectedFileReason(resolved(workdirOf(command, start), path, start)),
+    )
+    .find(reason => reason !== undefined)

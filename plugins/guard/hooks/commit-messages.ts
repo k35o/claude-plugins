@@ -1,10 +1,8 @@
-import { AT_GIT } from './shell'
+import { gitCallsIn } from './git'
+import { type Command, nameOf, type Word } from './shell'
 
-const COMMIT = new RegExp(String.raw`${AT_GIT}commit(?=$|\s)`, 'gu')
-
-const SOURCE =
-  /\s(?:(?:-[a-zA-Z]*m|--message)(?:=|\s*)("\$\(cat\s+<<|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|)]+)|(?:-[a-zA-Z]*F|--file)(?:=|\s*)-(?=\s|$))/u
-const HEREDOC = /<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2(?!\w)/u
+const MESSAGE = /^(?:-[aeinopqsvz]*m|--message=?)([\s\S]*)$/u
+const MESSAGE_ON_STDIN = /^(?:-[aeinopqsvz]*F|--file=?)(-?)$/u
 
 const CONVENTIONAL =
   /^(?:build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(?:\([^()\s][^()]*\))?!?: \S/u
@@ -15,27 +13,36 @@ const firstLineOf = (text: string) =>
     .map(line => line.trim())
     .find(line => line !== '')
 
-const subjectOf = (args: string) => {
-  const source = SOURCE.exec(args)
+const subjectOf = ({ stdinTexts }: Command, args: Word[]) => {
+  for (const [index, { text, substituted }] of args.entries()) {
+    const next = args[index + 1]
+    const message = MESSAGE.exec(text)?.[1]
 
-  if (!source) {
-    return undefined
+    if (message !== undefined) {
+      const value = message === '' ? next : { text: message, substituted }
+      const heredoc = value?.text.startsWith('$(')
+        ? value.substituted.find(command => nameOf(command) === 'cat')?.stdinTexts[0]
+        : undefined
+
+      return firstLineOf(heredoc ?? value?.text ?? '')
+    }
+
+    const stdin = MESSAGE_ON_STDIN.exec(text)?.[1]
+
+    if (stdin === '-' || (stdin === '' && next?.text === '-')) {
+      return firstLineOf(stdinTexts[0] ?? '')
+    }
   }
 
-  const [, message] = source
-
-  if (message === undefined || message.startsWith('"$(cat')) {
-    return firstLineOf(HEREDOC.exec(args.slice(source.index))?.[3] ?? '')
-  }
-
-  return firstLineOf(message.replace(/^(["'])([\s\S]*)\1$/u, '$2'))
+  return undefined
 }
 
 // メッセージが変数やコマンド置換なら中身は実行するまでわからないので、$ で始まる 1 行目は見ない。
-export const unconventionalSubjectsIn = (command: string) => [
+export const unconventionalSubjectsIn = (commands: Command[]) => [
   ...new Set(
-    [...command.matchAll(COMMIT)]
-      .map(({ index, 0: matched }) => subjectOf(command.slice(index + matched.length)))
+    gitCallsIn(commands)
+      .filter(({ subcommand }) => subcommand === 'commit')
+      .map(({ command, args }) => subjectOf(command, args))
       .filter(
         (subject): subject is string =>
           subject !== undefined && !subject.startsWith('$') && !CONVENTIONAL.test(subject),

@@ -1,10 +1,7 @@
-import { AT_COMMAND } from './shell'
+import { type Command, nameOf } from './shell'
 
-const RUNTIME = new RegExp(
-  String.raw`${AT_COMMAND}((?:python|pip)[\d.]*|ruby|gem|perl)(?=$|\s)`,
-  'gu',
-)
+const RUNTIME = /^(?:(?:python|pip)[\d.]*|ruby|gem|perl)$/u
 
-export const runtimesIn = (command: string) => [
-  ...new Set([...command.matchAll(RUNTIME)].map(([, bin = '']) => bin)),
+export const runtimesIn = (commands: Command[]) => [
+  ...new Set(commands.map(nameOf).filter(name => RUNTIME.test(name))),
 ]
