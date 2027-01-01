@@ -73,7 +73,7 @@ Bash のコマンドが次のどれかに当たると拒否する。
 - `chmod 777` や `666`、`o+w` で、誰でも書き込める権限にする
 - キーチェーンや `fnox` から秘密の値を出力に読み出す
 - `python` や `ruby`、`perl` のような言語のコマンドを、mise で管理していないのに実行する
-- `git commit` や `gh pr create` などに渡す文面に、他のリポジトリの Issue や PR への参照（`owner/repo#123` や URL）を含める
+- `git commit` や、`gh` で PR・Issue・リリースに書き込むコマンド（`gh api` を含む）に渡す文面に、他のリポジトリの Issue や PR への参照（`owner/repo#123` や URL）を含める
 - lockfile や `package.json` の `packageManager` と違うパッケージマネージャで、install、add、remove、update、run、exec、test を実行する
 - main や既定ブランチに直接 `git push` する
 - `git commit` に渡すメッセージの 1 行目が Conventional Commits の形でない
@@ -91,13 +91,13 @@ Bash のコマンドが次のどれかに当たると拒否する。
 
 パッケージマネージャは、コマンドを実行する場所（セッションの作業ディレクトリと、コマンドの中の `cd`）から親をたどり、最初に見つけた `package.json` の `packageManager` か lockfile（`pnpm-lock.yaml`、`yarn.lock`、`package-lock.json`、`bun.lock`、`bun.lockb`）で決める。`.git` のある場所より上はたどらない。どちらもなければ、どのパッケージマネージャでも通す。拒否するときは、そのプロジェクトのパッケージマネージャで書いたコマンドを示す。`bun run gen.ts` のようにファイルを bun で動かすだけのコマンドと、`pnpm build` のようにサブコマンドを省いたスクリプトの実行は見ない。
 
-push は、送り先が main か既定ブランチ（`origin/HEAD` の指す先）なら拒否し、`feature/`・`fix/`・`chore/` のブランチから PR を出すよう案内する。ブランチを書かない `git push` と `HEAD` への push は今いるブランチで、`cd` や `git -C` で移った先はそのリポジトリで判定する。タグだけの push は通す。
+push は、送り先が main か既定ブランチ（`origin/HEAD` の指す先）なら拒否し、`feature/`・`fix/`・`chore/` のブランチから PR を出すよう案内する。`--all` と `--mirror` は main も送るので拒否する。ブランチを書かない `git push` と `HEAD` への push は今いるブランチか、同じコマンドの中で前に `git switch` や `git checkout` で切り替えたブランチで、`cd` や `git -C` で移った先はそのリポジトリで判定する。タグだけの push は通す。
 
 コミットメッセージは、`-m` と `--message`、ヒアドキュメントで渡す `-F -` の 1 行目を見る。type は feat、fix、docs、style、refactor、perf、test、build、ci、chore、revert のどれかにする。`-F <file>` やエディタで書くメッセージと、`"$MESSAGE"` のように実行するまで中身がわからないメッセージは見ない。
 
 `/` や `~` の再帰削除は、Claude Code 自身が危険な操作として見ているので、guard では見ない。
 
-コマンドの文字列を正規表現で見るだけなので、すり抜ける書き方はある。コミットメッセージなどの文字列にある `chmod 777` を、誤って拒否することもある。権限の `deny` と `ask` は別に設定しておく。guard が調べている途中で止まったときは、その操作を通さずに人に確認する。
+コマンドは、引用符、改行、`&&` やパイプ、ヒアドキュメント、コマンド置換で区切ってから、実際に動くものだけを見る。`timeout` や `sudo`、`env`、`xargs` などの前置きは外し、`bash -c` や `eval`、`find -exec` に渡したコマンドは中まで見る。引用符やヒアドキュメントの中にあるだけの文字列は見ない。変数に入れたコマンド、ファイルに書いたスクリプトの中身、`ssh` や `docker run`、`mise exec`、`fnox exec` に渡したコマンドは見ない（`fnox exec` は `env` と `printenv` だけを見る）ので、すり抜ける書き方はある。権限の `deny` と `ask` は別に設定しておく。guard が調べている途中で止まったときは、その操作を通さずに人に確認する。
 
 ## practices
 

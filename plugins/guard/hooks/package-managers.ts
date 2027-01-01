@@ -1,11 +1,17 @@
-import { AT_COMMAND } from './shell'
+import { argsOf, type Command, nameOf } from './shell'
 
 const MANAGERS = ['npm', 'pnpm', 'yarn', 'bun'] as const
 
 type Manager = (typeof MANAGERS)[number]
 type Action = 'install' | 'add' | 'remove' | 'update' | 'run' | 'exec' | 'test'
 
-export type Call = { at: number; text: string; manager: Manager; action: Action; args: string[] }
+export type Call = {
+  command: Command
+  text: string
+  manager: Manager
+  action: Action
+  args: string[]
+}
 export type Project = { manager: Manager; evidence: string }
 
 type Files = {
@@ -92,11 +98,6 @@ const LOCKFILES: [string, Manager][] = [
   ['bun.lockb', 'bun'],
 ]
 
-const CALL = new RegExp(
-  String.raw`${AT_COMMAND}(npx|bunx|npm|pnpm|yarn|bun)(?=$|\s)([^\n;&|)]*)`,
-  'gu',
-)
-
 const SCRIPT_FILE = /\/|\.[cm]?[jt]sx?$/u
 
 const actionOf = (bin: string, words: string[]) => {
@@ -126,14 +127,15 @@ const actionOf = (bin: string, words: string[]) => {
     : { action, args }
 }
 
-export const packageManagerCallsIn = (command: string) =>
-  [...command.matchAll(CALL)].flatMap(({ index, 1: bin = '', 2: rest = '' }) => {
+export const packageManagerCallsIn = (commands: Command[]) =>
+  commands.flatMap(command => {
+    const bin = nameOf(command)
+    const words = argsOf(command)
     const manager = MANAGER_OF.get(bin)
-    const words = rest.trim().split(/\s+/u).filter(Boolean)
     const found = actionOf(bin, words)
 
     return manager && found
-      ? [{ at: index, text: [bin, ...words].join(' '), manager, ...found } satisfies Call]
+      ? [{ command, text: [bin, ...words].join(' '), manager, ...found } satisfies Call]
       : []
   })
 
