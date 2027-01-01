@@ -1,30 +1,24 @@
 ---
 name: security
-description: 変更やPRをレビューするときに使う。`/code-review`や`/security-review`を含むレビューでは必ず読み、ハードルールに反する箇所を指摘する。「レビューして」「このPR大丈夫？」「セキュリティを見て」と言われたときや、Server Functions、Route Handlers、認証、キャッシュ、依存、GitHub Actionsに触れるコードを書くときにも使う。
+description: 変更やPRをレビューするときに使う。`/code-review`や`/security-review`を含むレビューでは必ず読み、ハードルールに反する箇所を指摘する。「レビューして」「このPR大丈夫？」「セキュリティを見て」と言われたときや、APIのエンドポイント、Server Functions、認証とセッション、Cookie、CORS、リダイレクト、ファイルのアップロード、キャッシュ、依存、GitHub Actionsに触れるコードを書くときにも使う。
 ---
 
 # Security
 
-セキュリティに関わる変更をレビューするときに参照する脅威モデル。
+Webアプリのセキュリティに関わる変更を書く、レビューするときに参照する脅威モデル。
 
----
+このファイルのルールは構成を問わず当てはめる。加えて、変更が当てはまる構成の参照を読む。両方に当てはまれば両方読む。
 
-## スタックと前提
-
-- TypeScript（strict 前提）、React / Next.js（App Router / RSC / Server Functions）
-- ランタイムは Node.js（Edge 含む）
-- pnpm、oxc-config 系のツールチェイン
-- ライト UI 重視、Server Functions と Route Handlers が主な攻撃面
+- Next.js（App Router、Server Functions、Route Handlers、`use cache`）を使うとき：[references/nextjs.md](references/nextjs.md)
+- ブラウザから自前のAPIを呼ぶとき（SPAと別立てのAPI、HonoなどのAPIサーバー、Cookieのセッション）：[references/browser-api.md](references/browser-api.md)
 
 ## 高優先で見るべき場所
 
-- `'use server'` を含むファイルと、`'use server'` を書いたインライン関数：Server Functions のエントリ。export したものはすべて直接 POST で呼べる
-- `app/**/route.ts`：Route Handlers
-- `proxy.ts`（Next.js 15 までの `middleware.ts`）：全リクエストに乗るが、楽観的なチェック専用
-- `'use cache'` を使う関数：別のユーザーにキャッシュが漏れる
+- 外から直接呼べる入口：APIのルート、Server Functions、Webhookの受け口、認証のコールバック
+- セッションとCookie、CORS、CSRFの設定
+- 利用者から受け取ったURLへの`fetch`とリダイレクト
+- ユーザーごとのデータを入れるキャッシュ（CDN、`Cache-Control`、フレームワークのキャッシュ）
 - `.github/workflows/**`：リポジトリ全体の CI 権限に効く
-- `next.config.*`：`images.remotePatterns`・`images.dangerouslyAllowLocalIP`・`images.dangerouslyAllowSVG`・`serverActions.allowedOrigins`・`headers()`・`rewrites()`
-- `auth.ts` / 認証コールバック実装
 - `package.json`・`pnpm-workspace.yaml`・lockfile：サプライチェーンの入口
 
 ---
@@ -33,37 +27,44 @@ description: 変更やPRをレビューするときに使う。`/code-review`や
 
 ### シークレットと設定
 
-- `.env*` を含む変更は指摘する（コミット禁止）
-- `NEXT_PUBLIC_*` はクライアントに出る。秘密値・API キー・PII を絶対に置かない
+- `.env*` を含む変更は指摘する（コミット禁止）。値の入っていない見本（`.env.example`）は除く
+- ビルドでクライアントに埋め込まれる環境変数（`NEXT_PUBLIC_*`、`VITE_*`、`PUBLIC_*`）に、秘密値・API キー・PII を絶対に置かない
 - トークン比較は `crypto.timingSafeEqual` などの定数時間比較。`===` は不可
-- ハードコードされた API キー（`sk_live_`、`AKIA`、Slack `xoxb-` など）禁止。Server Functions の中も同じ（ソースがクライアントに漏れた脆弱性がある）
-- Server Functions の戻り値はクライアントにシリアライズされる。DB の行をそのまま返さず、必要なフィールドだけの DTO にする
+- ハードコードされた API キー（`sk_live_`、`AKIA`、Slack `xoxb-` など）禁止
+- クライアントに返す値は、DB の行をそのまま渡さず、必要なフィールドだけの DTO にする
 
 ### 入力検証
 
-- Server Functions と Route Handlers のエントリで、業務ロジックより前に zod 等のスキーマ検証を通す（引数はクライアントが自由に組み立てられる）
+- 外から呼べる入口では、業務ロジックより前に zod 等のスキーマ検証を通す（引数はクライアントが自由に組み立てられる）
+- 更新系で、受け取ったオブジェクトをそのまま DB に渡さない。`role` や `userId` のような、利用者に変えさせない列まで書き換えられる
 - ユーザー入力をファイルパスに使うとき、`path.relative` でディレクトリエスケープ（`..`）が
   ないか確認
 - SQL は必ずパラメタライズドクエリ／プリペアドステートメント／ORM 経由。文字列連結禁止
 - shell コマンド：`child_process.exec`/`execSync` でユーザー入力を渡さない。`execFile`/
   `spawn` に引数配列で渡す形にする
+- アップロードは、サイズの上限と種類の許可リストをサーバーで確かめ、保存名はサーバーで作る。アプリと同じオリジンから HTML や SVG として表示させない
 
 ### 認可
 
-- Server Functions と Route Handlers は、それぞれの関数の中でセッションを取得して認可する
-- 認可が `proxy.ts` や layout にしかないのは HIGH。proxy は迂回される脆弱性が繰り返し出ており、layout はクライアント側の遷移で再実行されない
+- 外から呼べる関数は、それぞれの中（か、そこから必ず通るデータ層）でセッションを取得して認可する。画面を出さないことや、手前のミドルウェアだけに任せない
 - リソース所有チェック（IDOR 防止）：ID から引いたレコードが「ログインユーザーのものか」
   を都度確認する
 - 管理者専用のパスは `requireRole("admin")` 等のチェックを必ず通す
+- 認可や署名の検証が例外やタイムアウトになったら拒否する。`catch` で続行する、検証用の秘密が未設定なら検証を飛ばす、といった通し方は HIGH
+
+### 外部へのリクエストとリダイレクト
+
+- 利用者が決めた URL にサーバーから `fetch` するときは、接続先のホストを許可リストで絞る（SSRF）。任意の URL を受ける機能なら、名前解決した後の IP でプライベート、ループバック、リンクローカル（`169.254.169.254` など）を拒否し、リダイレクトは自動で追わずに飛び先ごとに同じ検証をする。URL の文字列だけを調べる検証は、DNS とリダイレクトで抜けられる
+- `returnTo` や `next` のような戻り先は、`new URL(value, origin)` で解決して、オリジンが自分と一致するものだけに飛ばす（オープンリダイレクト）。`startsWith('/')` だけでは `//evil.example` や `/\evil.example` が通る
+- Webhook は、パース前の生の本文で署名を検証してから処理する
 
 ### キャッシュ
 
-- `'use cache'` の関数でユーザーごとのデータを扱うときは、サーバー側で解決したユーザー ID をキャッシュのキーに含める。クライアントから受け取った `userId` を引数に取るキャッシュ関数を export しない
-- キャッシュ関数の引数や `cacheTag` に秘密や PII を入れない（キャッシュのキーとして保存される）
+- ユーザーごとのレスポンスを共有のキャッシュに載せない。`Cache-Control: private` か `no-store` を付ける。サーバー側のキャッシュでは、サーバーで解決したユーザー ID やテナント ID をキーに含める
 
 ### 依存とサプライチェーン
 
-- `next`・`react`・`react-server-dom-*` が、使っているメジャーの最新のセキュリティリリースより古いのは HIGH。RSC の RCE などの深刻な修正が続いており、サポートの終わったメジャーには修正が出ない
+- フレームワークとランタイムが、使っているメジャーの最新のセキュリティリリースより古いのは HIGH。サポートの終わったメジャーには修正が出ない。どの版が最新かは記憶で判断せず、公式のリリースか advisory で確かめる
 - pnpm の `allowBuilds` への追加、`dangerouslyAllowAllBuilds`、`minimumReleaseAge` を下げる変更、`blockExoticSubdeps`・`trustPolicy` を外す変更は指摘する（インストール時のスクリプトで広がるワームが続いている）
 - git リポジトリや tarball の URL を指す依存の追加は指摘する
 
@@ -71,7 +72,7 @@ description: 変更やPRをレビューするときに使う。`/code-review`や
 
 - `dangerouslySetInnerHTML` は禁止。例外は DOMPurify などで明示的に sanitize した HTML のみ
 - `.innerHTML =`、`document.write` 禁止
-- `<a href={...}>` にユーザー入力 URL を渡す場合は `javascript:` スキームを弾く
+- `<a href={...}>` にユーザー入力 URL を渡す場合は、`https:` などの許可したスキームだけを通す（`javascript:` を弾く）
 - `eval`、`new Function(...)` 禁止
 
 ### 暗号
@@ -81,10 +82,11 @@ description: 変更やPRをレビューするときに使う。`/code-review`や
   `Math.random()` は不可
 - 認証トークンの localStorage 保存禁止（XSS で抜かれる）。httpOnly Cookie を使う
 
-### ログ
+### ログとエラー
 
 - 以下を INFO 以上で出さない：パスワード、トークン、JWT、フルクレカ番号、認証エンドポイント
   のリクエストボディ全体、メールアドレス（PII 扱い）
+- 例外のメッセージ、スタック、SQL をレスポンスに載せない
 
 ### GitHub Actions
 
@@ -101,5 +103,6 @@ description: 変更やPRをレビューするときに使う。`/code-review`や
 - 500 行を超えるファイルはセキュリティ問題が紛れやすい。リファクタ提案を添える
 - 認証・入力処理での `@ts-expect-error` / `@ts-ignore` はバイパスの匂い。理由がないなら指摘
 - セキュリティ関連のパスで `try { ... } catch { /* 黙殺 */ }` パターン
+- ログイン、パスワードの再設定、メールの送信、費用のかかる処理に、回数の制限がない
 - 依存追加：ランタイム依存を増やす変更は justification を求める。standard library で済む
   ものを優先
