@@ -3,13 +3,26 @@ import { argsOf, type Command, commandsIn, nameOf, operandsOf } from './shell'
 
 type Ref = { repo: string; text: string }
 
+const WRITING_SUBCOMMANDS = new Map([
+  ['pr', /^(?:create|edit|comment|review|close|reopen|merge)$/u],
+  ['issue', /^(?:create|edit|comment|close|reopen)$/u],
+  ['release', /^(?:create|edit)$/u],
+])
+
+const writesWithApi = (args: string[], endpoint: string) =>
+  endpoint === 'graphql'
+    ? args.some(arg => /\bmutation\b/u.test(arg))
+    : args.some(arg => /^(?:-[fF]|--field|--raw-field|--input)/u.test(arg))
+
 const writesToGitHub = (command: Command) => {
-  const [group = '', subcommand = ''] = operandsOf(argsOf(command), /^(?:-R|--repo)$/u)
+  const args = argsOf(command)
+  const [group = '', subcommand = ''] = operandsOf(args, /^(?:-R|--repo)$/u)
 
   return (
     nameOf(command) === 'gh' &&
-    /^(?:pr|issue)$/u.test(group) &&
-    /^(?:create|edit|comment)$/u.test(subcommand)
+    (group === 'api'
+      ? writesWithApi(args, subcommand)
+      : (WRITING_SUBCOMMANDS.get(group)?.test(subcommand) ?? false))
   )
 }
 

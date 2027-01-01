@@ -73,7 +73,7 @@ Bash のコマンドが次のどれかに当たると拒否する。
 - `chmod 777` や `666`、`o+w` で、誰でも書き込める権限にする
 - キーチェーンや `fnox` から秘密の値を出力に読み出す
 - `python` や `ruby`、`perl` のような言語のコマンドを、mise で管理していないのに実行する
-- `git commit` や `gh pr create` などに渡す文面に、他のリポジトリの Issue や PR への参照（`owner/repo#123` や URL）を含める
+- `git commit` や、`gh` で PR・Issue・リリースに書き込むコマンド（`gh api` を含む）に渡す文面に、他のリポジトリの Issue や PR への参照（`owner/repo#123` や URL）を含める
 - lockfile や `package.json` の `packageManager` と違うパッケージマネージャで、install、add、remove、update、run、exec、test を実行する
 - main や既定ブランチに直接 `git push` する
 - `git commit` に渡すメッセージの 1 行目が Conventional Commits の形でない

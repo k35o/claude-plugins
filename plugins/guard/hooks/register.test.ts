@@ -1076,6 +1076,25 @@ test('書き方が違っても、保護しているファイルへのシェル�
   await expectEditAndWrite($, asked(WRITE_AGENT_CONFIG), ['/Users/k8o/.Claude/settings.json'])
 })
 
+test('PR や Issue、リリースに書き込むどのコマンドでも、他のリポジトリへの参照を拒否する', async ($, on) => {
+  startSession(on)
+
+  await expectBash($, denied(externalRefs('a/b#1')), [
+    'gh pr review 1 --comment -b "see a/b#1"',
+    'gh pr close 1 --comment "see a/b#1"',
+    'gh pr merge 1 --body "see a/b#1"',
+    'gh issue close 1 -c "see a/b#1"',
+    'gh release create v1 --notes "see a/b#1"',
+    'gh -R k35o/dotfiles pr create --body "see a/b#1"',
+    'gh api repos/k35o/dotfiles/issues/1/comments -f body="see a/b#1"',
+    `gh api graphql -f query='mutation { addComment(input: { body: "a/b#1" }) { clientMutationId } }'`,
+  ])
+  await expectBash($, ALLOWED, [
+    'gh api repos/a/b/issues/1 --jq ".title" # a/b#1',
+    `gh api graphql -f query='query { search(query: "a/b#1") { issueCount } }'`,
+  ])
+})
+
 test('調べている途中で guard が止まったら、通さずに人に確認する', async ($, on) => {
   on('tool.check', () => ({ decision: 'allow' }))
   on('process.run', () => {
