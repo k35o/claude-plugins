@@ -1,5 +1,8 @@
 type Rule = { pattern: RegExp; reason: string }
 
+const READS_SECRET =
+  'キーチェーンや fnox から秘密の値を出力に読み出そうとしています。値は fnox exec -P <profile> -- <command> で必要なコマンドにだけ渡してください。'
+
 const RULES: Rule[] = [
   {
     // プログラムをインラインで渡したインタプリタ（python -m、node -e）はパイプからデータを読むだけなので、拒否から外す。
@@ -23,8 +26,16 @@ const RULES: Rule[] = [
   {
     pattern:
       /\bsecurity\s+(?:find-(?:generic|internet)-password\b[^\n|;&]*\s-[a-zA-Z]*[wg]\b|dump-keychain\b[^\n|;&]*\s-[a-zA-Z]*d\b|export\b)|\bfnox(?:\s+(?:-[a-zA-Z]\s+\S+|--[\w-]+(?:[=\s]\S+)?|-\w+))*\s+(?:get|export|ex|env)\b/u,
-    reason:
-      'キーチェーンや fnox から秘密の値を出力に読み出そうとしています。値は fnox exec -P <profile> -- <command> で必要なコマンドにだけ渡してください。',
+    reason: READS_SECRET,
+  },
+  {
+    pattern: /\bfnox\b[^\n;&|]*\s(?:list|ls|secrets)\b[^\n;&|]*\s(?:--values\b|-[a-zA-Z]*V)/u,
+    reason: READS_SECRET,
+  },
+  {
+    pattern:
+      /\bfnox\b[^\n;&|]*\s(?:exec|x)\s(?:[^\n;&|]*\s)?(?:\S*\/)?(?:printenv(?=$|[\s;&|>)])|env(?=\s*(?:$|[\n;&|>)])))/u,
+    reason: READS_SECRET,
   },
 ]
 
