@@ -1052,6 +1052,34 @@ test('main にいるときは、リダイレクトやブランチ名の問い合
   ])
 })
 
+test('push の前にブランチを切り替えていれば、切り替えた先で判定する', async ($, on) => {
+  let current = 'main'
+  startSession(on, {
+    branches: {
+      get '/work'() {
+        return current
+      },
+    },
+  })
+
+  await expectBash($, ALLOWED, [
+    'git switch -c fix/x && git push -u origin HEAD',
+    'git checkout -b fix/x origin/main && git push -u origin HEAD',
+    'git switch fix/x && git push',
+  ])
+  await expectBash($, denied(directPush('main')), [
+    'git -C ../other switch -c fix/x && git push',
+    '(cd ../other && git switch -c fix/x) && git push',
+  ])
+
+  current = 'fix/x'
+
+  await expectBash($, denied(directPush('main')), [
+    'git switch main && git merge fix/x && git push',
+    'git checkout main && git push',
+  ])
+})
+
 test('書き方が違っても、保護しているファイルへのシェルからの書き込みは人に確認する', async ($, on) => {
   startSession(on)
 

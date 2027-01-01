@@ -91,7 +91,7 @@ Bash のコマンドが次のどれかに当たると拒否する。
 
 パッケージマネージャは、コマンドを実行する場所（セッションの作業ディレクトリと、コマンドの中の `cd`）から親をたどり、最初に見つけた `package.json` の `packageManager` か lockfile（`pnpm-lock.yaml`、`yarn.lock`、`package-lock.json`、`bun.lock`、`bun.lockb`）で決める。`.git` のある場所より上はたどらない。どちらもなければ、どのパッケージマネージャでも通す。拒否するときは、そのプロジェクトのパッケージマネージャで書いたコマンドを示す。`bun run gen.ts` のようにファイルを bun で動かすだけのコマンドと、`pnpm build` のようにサブコマンドを省いたスクリプトの実行は見ない。
 
-push は、送り先が main か既定ブランチ（`origin/HEAD` の指す先）なら拒否し、`feature/`・`fix/`・`chore/` のブランチから PR を出すよう案内する。`--all` と `--mirror` は main も送るので拒否する。ブランチを書かない `git push` と `HEAD` への push は今いるブランチで、`cd` や `git -C` で移った先はそのリポジトリで判定する。タグだけの push は通す。
+push は、送り先が main か既定ブランチ（`origin/HEAD` の指す先）なら拒否し、`feature/`・`fix/`・`chore/` のブランチから PR を出すよう案内する。`--all` と `--mirror` は main も送るので拒否する。ブランチを書かない `git push` と `HEAD` への push は今いるブランチか、同じコマンドの中で前に `git switch` や `git checkout` で切り替えたブランチで、`cd` や `git -C` で移った先はそのリポジトリで判定する。タグだけの push は通す。
 
 コミットメッセージは、`-m` と `--message`、ヒアドキュメントで渡す `-F -` の 1 行目を見る。type は feat、fix、docs、style、refactor、perf、test、build、ci、chore、revert のどれかにする。`-F <file>` やエディタで書くメッセージと、`"$MESSAGE"` のように実行するまで中身がわからないメッセージは見ない。
 
